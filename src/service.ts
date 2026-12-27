@@ -17,6 +17,7 @@ import {
 } from './review-ledger.ts'
 import { ViewQuery } from './view-query.ts'
 import { ViewStream } from './view-stream.ts'
+import { DiagramValidation, type DiagramCheckReport } from './diagram-validation.ts'
 import {
   WorkspaceStore,
   type ArchLocatorFactory,
@@ -55,6 +56,8 @@ export class ArchModelService extends Service {
   readonly reviewLedger: ReviewLedger
   /** Live selection stream over the shared workspace watcher. */
   readonly viewStream: ViewStream
+  /** Read-only validation of `.arch/**\/*.mmd` diagrams (parse then render). */
+  readonly diagramValidation: DiagramValidation
 
   constructor(ctx: Context, options?: { storeFactory?: ArchStoreFactory; locatorFactory?: ArchLocatorFactory }) {
     super(ctx, 'archModel')
@@ -73,11 +76,13 @@ export class ArchModelService extends Service {
     this.proposalLifecycle = new ProposalLifecycle(this.proposalOverlay)
     this.viewQuery = new ViewQuery(this.workspaceStore, this.proposalOverlay, this.reviewLedger)
     this.viewStream = new ViewStream(this.workspaceStore, this.viewQuery)
+    this.diagramValidation = new DiagramValidation(this.workspaceStore)
   }
 
   protected [Service.init](): void {
     this.ctx.effect(() => () => {
       this.workspaceStore.dispose()
+      void this.diagramValidation.dispose()
     })
   }
 
@@ -225,6 +230,19 @@ export class ArchModelService extends Service {
   /** Resolve a target workspace or session to its unique workspace root. */
   async resolveWorkspaceRoot(target: WorkspaceTarget, signal?: AbortSignal): Promise<string | undefined> {
     return await this.workspaceStore.resolveWorkspaceRoot(target, signal)
+  }
+
+  /**
+   * Validate `.arch/**\/*.mmd` diagrams without modifying them. Runs parse
+   * then render for every selected diagram and returns every failure at once.
+   */
+  async checkDiagrams(
+    target: string | WorkspaceTarget,
+    scope?: string | readonly string[],
+    signal?: AbortSignal,
+  ): Promise<DiagramCheckReport> {
+    const normalizedTarget: WorkspaceTarget = typeof target === 'string' ? { workspaceRoot: target } : target
+    return await this.diagramValidation.validate(normalizedTarget, scope, signal)
   }
 
 }

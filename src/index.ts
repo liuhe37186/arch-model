@@ -5,6 +5,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { ArchModelService } from './service.ts'
+import { registerArchDiagramCheckTool } from './diagram-check-tool.ts'
 
 export {
   ARCH_DIR_NAME,
@@ -105,8 +106,49 @@ export {
   type WorkspaceTarget,
 } from './workspace-store.ts'
 
+export {
+  DiagramRenderAdapter,
+  type DiagramFailureStage,
+  type DiagramRenderResult,
+} from './diagram-render-adapter.ts'
+
+export {
+  DiagramValidation,
+  type DiagramCheckFailure,
+  type DiagramCheckReport,
+  type DiagramCheckSummary,
+} from './diagram-validation.ts'
+
+export {
+  ARCH_DIAGRAM_CHECK_TOOL_NAME,
+  createArchDiagramCheckTool,
+  registerArchDiagramCheckTool,
+  type ArchDiagramCheckToolDefinition,
+  type ArchDiagramCheckToolExec,
+  type ArchDiagramCheckToolRegistrar,
+} from './diagram-check-tool.ts'
+
 export const name = 'arch-model'
 
 export function apply(ctx: Context): void {
   ctx.plugin(ArchModelService)
+  // The host tools registry is optional in non-agent contexts (for example
+  // client-side or test contexts). Register lazily when it is available; the
+  // execute closure resolves the service at call time.
+  const tools = (ctx as unknown as {
+    tools?: import('./diagram-check-tool.ts').ArchDiagramCheckToolRegistrar
+  }).tools
+  if (tools !== undefined) {
+    const getService = () => ctx.archModel?.diagramValidation
+    const dispose = registerArchDiagramCheckTool(tools, {
+      validate: async (target, scope, signal) => {
+        const service = getService()
+        if (service === undefined) throw new Error('ArchModelService is not initialized.')
+        return await service.validate(target, scope, signal)
+      },
+    }, getService)
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(() => () => { dispose() })
+    }
+  }
 }

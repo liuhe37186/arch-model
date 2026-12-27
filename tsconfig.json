@@ -21,6 +21,10 @@
     "src/voice-transcribe.ts",
     "src/service.ts",
     "src/index.ts",
+    "src/diagram-render-adapter.ts",
+    "src/diagram-render-worker.ts",
+    "src/diagram-validation.ts",
+    "src/diagram-check-tool.ts",
     "src/guide.ts",
     "src/wire"
   ]

@@ -12,6 +12,9 @@ export { ViewQuery, buildArchTreeNodes, type ViewQueryOperations, } from './view
 export { ViewStream, type ViewStreamErrorPayload, type ViewStreamFrame, type ViewStreamFrameType, type ViewStreamOpenOptions, type ViewStreamSubscription, } from './view-stream.ts';
 export { RequestBoundary, type BoundaryErrorCode, type BoundaryFailure, type ProposalLifecycleOperations, type RequestOperations, } from './request-boundary.ts';
 export { WorkspaceStore, type ArchLocatorFactory, type ArchModelListener, type ArchStoreFactory, type ResolvedDiagramRoot, type ResolvedTreeRoot, type TreeBaselineInspection, type WorkspaceStoreOptions, type WorkspaceTarget, } from './workspace-store.ts';
+export { DiagramRenderAdapter, type DiagramFailureStage, type DiagramRenderResult, } from './diagram-render-adapter.ts';
+export { DiagramValidation, type DiagramCheckFailure, type DiagramCheckReport, type DiagramCheckSummary, } from './diagram-validation.ts';
+export { ARCH_DIAGRAM_CHECK_TOOL_NAME, createArchDiagramCheckTool, registerArchDiagramCheckTool, type ArchDiagramCheckToolDefinition, type ArchDiagramCheckToolExec, type ArchDiagramCheckToolRegistrar, } from './diagram-check-tool.ts';
 export declare const name = "arch-model";
 export declare function apply(ctx: Context): void;
 //# sourceMappingURL=index.d.ts.map

@@ -8,6 +8,7 @@ import { ProposalLifecycle } from './proposal-lifecycle.ts';
 import { ReviewLedger, type AddAnnotationInput, type ArchAnnotationStatus, type ReplyAnnotationInput } from './review-ledger.ts';
 import { ViewQuery } from './view-query.ts';
 import { ViewStream } from './view-stream.ts';
+import { DiagramValidation, type DiagramCheckReport } from './diagram-validation.ts';
 import { type ArchLocatorFactory, type ArchStoreFactory, type WorkspaceTarget } from './workspace-store.ts';
 import { type ArchEdgeVerdict, type ArchProposalApproveResult, type ArchProposalSummary, type ArchTree, type Diagram } from './types.ts';
 export type { ArchLocatorFactory, ArchModelListener, ArchStoreFactory, ResolvedDiagramRoot, WorkspaceTarget, } from './workspace-store.ts';
@@ -26,6 +27,8 @@ export declare class ArchModelService extends Service {
     readonly reviewLedger: ReviewLedger;
     /** Live selection stream over the shared workspace watcher. */
     readonly viewStream: ViewStream;
+    /** Read-only validation of `.arch/**\/*.mmd` diagrams (parse then render). */
+    readonly diagramValidation: DiagramValidation;
     constructor(ctx: Context, options?: {
         storeFactory?: ArchStoreFactory;
         locatorFactory?: ArchLocatorFactory;
@@ -62,5 +65,10 @@ export declare class ArchModelService extends Service {
     discardProposal(target: string | WorkspaceTarget, proposalId?: string, signal?: AbortSignal): Promise<void>;
     /** Resolve a target workspace or session to its unique workspace root. */
     resolveWorkspaceRoot(target: WorkspaceTarget, signal?: AbortSignal): Promise<string | undefined>;
+    /**
+     * Validate `.arch/**\/*.mmd` diagrams without modifying them. Runs parse
+     * then render for every selected diagram and returns every failure at once.
+     */
+    checkDiagrams(target: string | WorkspaceTarget, scope?: string | readonly string[], signal?: AbortSignal): Promise<DiagramCheckReport>;
 }
 //# sourceMappingURL=service.d.ts.map
