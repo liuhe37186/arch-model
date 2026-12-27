@@ -130,16 +130,22 @@ export {
 
 export const name = 'arch-model'
 
+function archModelOf(ctx: Context): ArchModelService | undefined {
+  // `ctx.get` is the inject-free service lookup; property access on `ctx`
+  // requires an explicit inject declaration for that service name.
+  return (ctx as unknown as { get(name: string): unknown }).get('archModel') as ArchModelService | undefined
+}
+
 export function apply(ctx: Context): void {
   ctx.plugin(ArchModelService)
-  // The host tools registry is optional in non-agent contexts (for example
-  // client-side or test contexts). Register lazily when it is available; the
-  // execute closure resolves the service at call time.
-  const tools = (ctx as unknown as {
-    tools?: import('./diagram-check-tool.ts').ArchDiagramCheckToolRegistrar
-  }).tools
-  if (tools !== undefined) {
-    const getService = () => ctx.archModel?.diagramValidation
+  // `tools` is optional: load tool registration in a child fiber that waits
+  // for the service, without making the core archModel plugin or wire pending.
+  // Access to `child.tools` is valid because this child declares the inject.
+  ctx.inject(['tools'], (child) => {
+    const tools = (child as unknown as {
+      tools: import('./diagram-check-tool.ts').ArchDiagramCheckToolRegistrar
+    }).tools
+    const getService = () => archModelOf(ctx)?.diagramValidation
     const dispose = registerArchDiagramCheckTool(tools, {
       validate: async (target, scope, signal) => {
         const service = getService()
@@ -147,8 +153,6 @@ export function apply(ctx: Context): void {
         return await service.validate(target, scope, signal)
       },
     }, getService)
-    if (typeof ctx.effect === 'function') {
-      ctx.effect(() => () => { dispose() })
-    }
-  }
+    child.effect(() => () => { dispose() })
+  })
 }

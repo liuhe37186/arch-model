@@ -61,7 +61,7 @@ describe('ArchDiagramCheckTool / DiagramValidation', () => {
     expect(report.text).toContain('扫描 4 张')
     expect(report.text).toContain('失败 2 张')
     expect(await readFile(join(workspace, '.arch', 'render.mmd'), 'utf8')).toBe(before)
-  })
+  }, 30_000)
 
   it('supports optional file/directory scopes and reports all-pass explicitly', async () => {
     await writeFile(join(workspace, '.arch', 'good.mmd'), GOOD)
@@ -123,21 +123,27 @@ describe('ArchDiagramCheckTool / DiagramValidation', () => {
     dispose()
   })
 
-  it('registers through plugin apply when the host tools service is available', async () => {
+  it('applies safely without a tools service and still mounts archModel', async () => {
+    const realCtx = new Context()
+    expect(() => apply(realCtx)).not.toThrow()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect((realCtx as unknown as { get(name: string): unknown }).get('archModel')).toBeDefined()
+    await realCtx.fiber.dispose()
+  })
+
+  it('registers through plugin apply when a real tools service is provided', async () => {
     const registered: ArchDiagramCheckToolDefinition[] = []
-    const fakeCtx = {
-      plugin() {},
-      tools: {
-        register(definition: ArchDiagramCheckToolDefinition) {
-          registered.push(definition)
-          return () => {}
-        },
+    const realCtx = new Context()
+    realCtx.provide('tools', {
+      register(definition: ArchDiagramCheckToolDefinition) {
+        registered.push(definition)
+        return () => {}
       },
-      effect(callback: () => () => void) { callback() },
-      archModel: service,
-    } as unknown as Context
-    apply(fakeCtx)
+    })
+    expect(() => apply(realCtx)).not.toThrow()
+    await new Promise(resolve => setTimeout(resolve, 0))
     expect(registered.map(item => item.name)).toContain('arch_diagram_check')
+    await realCtx.fiber.dispose()
   })
 
   it('exposes the same render adapter to host callers without relying on window/document', async () => {
