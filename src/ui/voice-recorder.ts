@@ -238,6 +238,7 @@ export interface UseVoiceInputState {
   readonly elapsedSec: number
   readonly interimText: string
   readonly error: string | null
+  readonly permissionDenied: boolean
   readonly status: VoiceStatus | null
   readonly config: VoiceConfig
   readonly effectiveEngine: EffectiveVoiceEngine
@@ -254,6 +255,7 @@ export function useVoiceInput({ wire, prompt, onTranscript }: UseVoiceInputOptio
   const [elapsedSec, setElapsedSec] = useState(0)
   const [interimText, setInterimText] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [permissionDenied, setPermissionDenied] = useState(false)
   const [status, setStatus] = useState<VoiceStatus | null>(null)
   const [config, setConfig] = useState<VoiceConfig>(() => loadVoiceConfig())
 
@@ -343,6 +345,7 @@ export function useVoiceInput({ wire, prompt, onTranscript }: UseVoiceInputOptio
     speechInterimRef.current = ''
     setInterimText('')
     setError(null)
+    setPermissionDenied(false)
 
     const rec = new Ctor()
     rec.continuous = true
@@ -365,6 +368,7 @@ export function useVoiceInput({ wire, prompt, onTranscript }: UseVoiceInputOptio
       if (cancelledRef.current) return
       const code = event.error ?? 'unknown'
       if (code === 'not-allowed' || code === 'service-not-allowed') {
+        setPermissionDenied(true)
         setError('麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问。')
       } else if (code === 'network') {
         setError('浏览器语音服务网络不可达（Chrome 依赖 Google 语音服务），建议在语音设置中配置自定义 ASR 端点。')
@@ -404,12 +408,17 @@ export function useVoiceInput({ wire, prompt, onTranscript }: UseVoiceInputOptio
     cancelledRef.current = false
     setInterimText('')
     setError(null)
+    setPermissionDenied(false)
     let stream: MediaStream
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
       })
     } catch (err) {
+      const name = err instanceof DOMException ? err.name : ''
+      if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+        setPermissionDenied(true)
+      }
       setError(`无法访问麦克风：${err instanceof Error ? err.message : String(err)}`)
       return
     }
@@ -523,6 +532,7 @@ export function useVoiceInput({ wire, prompt, onTranscript }: UseVoiceInputOptio
     elapsedSec,
     interimText,
     error,
+    permissionDenied,
     status,
     config,
     effectiveEngine,

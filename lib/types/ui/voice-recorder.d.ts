@@ -39,6 +39,7 @@ export interface UseVoiceInputState {
     readonly elapsedSec: number;
     readonly interimText: string;
     readonly error: string | null;
+    readonly permissionDenied: boolean;
     readonly status: VoiceStatus | null;
     readonly config: VoiceConfig;
     readonly effectiveEngine: EffectiveVoiceEngine;

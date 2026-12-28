@@ -13,6 +13,8 @@ export declare function EvolveBranchIcon({ size, className }: IconProps): ReactN
 export declare function ChatPanelIcon({ size, className }: IconProps): ReactNode;
 export declare function MicIcon({ size, className }: IconProps): ReactNode;
 export declare function StopSquareIcon({ size, className }: IconProps): ReactNode;
+export declare function VoiceStopIcon({ size, className }: IconProps): ReactNode;
+export declare function ImagePlusIcon({ size, className }: IconProps): ReactNode;
 export declare function SendArrowIcon({ size, className }: IconProps): ReactNode;
 export declare function SlidersIcon({ size, className }: IconProps): ReactNode;
 export declare function FileTargetIcon({ size, className }: IconProps): ReactNode;

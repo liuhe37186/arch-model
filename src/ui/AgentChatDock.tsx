@@ -38,11 +38,13 @@ import {
   CheckSmallIcon,
   CloseSmallIcon,
   FileTargetIcon,
+  ImagePlusIcon,
   MicIcon,
   SendArrowIcon,
   SlidersIcon,
   StopSquareIcon,
   TerminalSmallIcon,
+  VoiceStopIcon,
 } from './ArchIcon.tsx'
 import {
   useVoiceInput,
@@ -746,6 +748,7 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
   const [sendError, setSendError] = useState<string | null>(null)
   const [attachContext, setAttachContext] = useState(true)
   const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false)
+  const [composerNotice, setComposerNotice] = useState<string | null>(null)
   const [pinnedToBottom, setPinnedToBottom] = useState(true)
   const [draftImages, setDraftImages] = useState<readonly DraftImage[]>([])
   const [uploads, setUploads] = useState<Readonly<Record<string, unknown>>>({})
@@ -933,9 +936,53 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
     }
   }, [canUploadImages, imageHost, sending, t])
 
+  const voicePrompt = useMemo(() => buildDiagramVoicePrompt(focus), [focus])
+  const selectionItems = useMemo(() => selectionItemsOfFocus(focus), [focus])
+  const selectionGroups = useMemo(() => groupSelectionItems(selectionItems), [selectionItems])
+  const sendTextRef = useRef<((rawText: string) => Promise<void>) | null>(null)
+
+  const voice = useVoiceInput({
+    wire,
+    prompt: voicePrompt,
+    onTranscript: (text, autoSend) => {
+      if (autoSend) {
+        const combined = draft.trim() ? `${draft.trim()} ${text}` : text
+        if (running || sending) {
+          setDraft(prev => (prev.trim() ? `${prev.trim()} ${text}` : text))
+          setComposerNotice(t('chat.voice.autoFallbackBusy'))
+          requestAnimationFrame(() => { textareaRef.current?.focus() })
+          return
+        }
+        void sendTextRef.current?.(combined)
+      } else {
+        setDraft(prev => (prev.trim() ? `${prev.trim()} ${text}` : text))
+        setComposerNotice(null)
+        requestAnimationFrame(() => { textareaRef.current?.focus() })
+      }
+    },
+  })
+
+  const voiceBusy = voice.phase === 'recording' || voice.phase === 'transcribing'
+  const voicePermissionBlocked = voice.permissionDenied === true
+  const voiceUnavailable = voice.effectiveEngine === 'unconfigured' || voicePermissionBlocked
+  const voiceUnavailableHint = voicePermissionBlocked
+    ? t('chat.voice.permissionHint')
+    : t('chat.voice.unavailableHint')
+  const voiceUnavailableShort = voicePermissionBlocked
+    ? t('chat.voice.permissionUnavailableShort')
+    : t('chat.voice.unavailableShort')
+  const imagesReady = draftImages.length > 0 && draftImages.every((item) => {
+    if (imageHost?.uploadImages !== true) return true
+    const upload = uploads[item.id] as { readonly status?: string } | undefined
+    return upload === undefined || upload.status === 'ready'
+  })
+  const hasContent = draft.trim().length > 0 || imagesReady
+  const canSend = hasContent && !sending && !voiceBusy
+
   const sendText = useCallback(async (rawText: string) => {
     const prompt = composeDiagramChatPrompt(rawText, focus, attachContext)
-    if ((!prompt && draftImages.length === 0) || sending) return
+    if (sending || (rawText.trim().length === 0 && !imagesReady)) return
+    setComposerNotice(null)
     setSending(true)
     setSendError(null)
     try {
@@ -982,25 +1029,8 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
     } finally {
       setSending(false)
     }
-  }, [attachContext, draftImages, focus, imageHost, onSendMessage, sending, t])
-
-  const voicePrompt = useMemo(() => buildDiagramVoicePrompt(focus), [focus])
-  const selectionItems = useMemo(() => selectionItemsOfFocus(focus), [focus])
-  const selectionGroups = useMemo(() => groupSelectionItems(selectionItems), [selectionItems])
-
-  const voice = useVoiceInput({
-    wire,
-    prompt: voicePrompt,
-    onTranscript: (text, autoSend) => {
-      if (autoSend) {
-        const combined = draft.trim() ? `${draft.trim()} ${text}` : text
-        void sendText(combined)
-      } else {
-        setDraft(prev => (prev.trim() ? `${prev.trim()} ${text}` : text))
-        requestAnimationFrame(() => { textareaRef.current?.focus() })
-      }
-    },
-  })
+  }, [attachContext, draftImages, focus, imageHost, imagesReady, onSendMessage, sending, t])
+  sendTextRef.current = sendText
 
   const engineBadgeText = useMemo(() => {
     if (voice.effectiveEngine === 'custom') {
@@ -1066,12 +1096,12 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
     if (ev.nativeEvent.isComposing || ev.keyCode === 229) return
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault()
-      void sendText(draft)
+      if (canSend) void sendText(draft)
     } else if (ev.key === 'Escape' && voice.phase === 'recording') {
       ev.preventDefault()
       voice.cancel()
     }
-  }, [draft, sendText, voice])
+  }, [canSend, draft, sendText, voice])
 
   const visibleMessages = useMemo(() => {
     const out: ReactNode[] = []
@@ -1400,6 +1430,17 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
               <CloseSmallIcon size={13} />
             </button>
           </div>
+          <div
+            className={`${css.voiceStatusLine} ${voiceUnavailable ? css.voiceStatusUnavailable : ''}`}
+            data-arch-voice-engine-label
+          >
+            <span>
+              {t('chat.voice.currentEngine')}: {voice.effectiveEngine === 'unconfigured' ? t('chat.voice.engineUnconfigured') : engineBadgeText}
+            </span>
+            {voiceUnavailable && (
+              <span>{voiceUnavailableHint}</span>
+            )}
+          </div>
           <label className={css.voiceField}>
             <span>{t('chat.voice.engineLabel')}</span>
             <select
@@ -1531,8 +1572,31 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
         )}
 
         <div className={css.chatComposerCard}>
+          {composerNotice !== null && (
+            <div className={css.chatComposerNotice} role="status" data-arch-composer-notice>
+              <span>{composerNotice}</span>
+              <button
+                type="button"
+                className={css.chatNoticeClose}
+                onClick={() => { setComposerNotice(null) }}
+                aria-label={t('chat.close')}
+              >
+                <CloseSmallIcon size={11} />
+              </button>
+            </div>
+          )}
           {selectionGroups.length > 0 && (
-            <div className={css.chatContextRow} data-arch-selection-context>
+            <div
+              className={`${css.chatContextRow} ${css.chatContextShelf} ${selectionItems.length === 1 ? css.chatContextShelfCompact : ''}`}
+              data-arch-selection-context
+              data-arch-selection-count={selectionItems.length}
+              data-arch-selection-compact={selectionItems.length === 1 ? 'true' : undefined}
+              role="group"
+              aria-label={t('selection.shelf')}
+            >
+              <span className={css.chatContextCount} data-arch-selection-count-label>
+                {selectionItems.length}/12
+              </span>
               <button
                 type="button"
                 className={`${css.chatContextChip} ${attachContext ? css.chatContextChipOn : ''}`}
@@ -1596,54 +1660,67 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
           )}
 
           {draftImages.length > 0 && (
-            <div className={css.chatImageTray} data-arch-image-tray>
-              {draftImages.map(item => (
-                <span key={item.id} className={css.chatImageChip}>
-                  {item.previewUrl.length > 0 && (
-                    <img className={css.chatImageChipThumb} src={item.previewUrl} alt={item.name} />
-                  )}
-                  <span className={css.chatImageChipName}>{item.name}</span>
-                  <button
-                    type="button"
-                    className={css.chatImageRemove}
-                    aria-label={`${t('chat.image.remove')} ${item.name}`}
-                    disabled={sending}
-                    onClick={() => {
-                      if (imageHost?.capability !== null && imageHost?.capability !== undefined) {
-                        try {
-                          imageHost.capability.conversation.releaseDraftAttachment(item.id as never)
-                        } catch {
-                          // Draft may already be gone with its binding.
-                        }
-                      }
-                      const next = draftImagesRef.current.filter(entry => entry.id !== item.id)
-                      draftImagesRef.current = next
-                      setDraftImages(next)
-                    }}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          {imageHost?.uploadImages === true && draftImages.some(item => uploads[item.id] !== undefined) && (
-            <div className={css.chatUploadTray} data-arch-upload-tray>
-              {draftImages.map(draftItem => {
-                const upload = uploads[draftItem.id] as { status?: string } | undefined
-                if (upload === undefined) return null
-                const status = upload.status === 'ready' ? 'ready' : upload.status === 'error' ? 'error' : 'uploading'
-                return (
-                  <span key={draftItem.id} className={css.chatUploadItem} data-arch-upload-status={status}>
-                    <span>{status === 'uploading'
-                      ? t('chat.image.uploading')
-                      : status === 'ready'
-                        ? t('chat.image.uploadReady')
-                        : t('chat.image.uploadFailed')}</span>
-                  </span>
-                )
-              })}
+            <div
+              className={css.chatImageTray}
+              data-arch-image-tray
+              data-arch-upload-tray={imageHost?.uploadImages === true && draftImages.some(item => uploads[item.id] !== undefined) ? 'true' : undefined}
+              role="group"
+              aria-label={t('chat.image.tray')}
+            >
+              <span className={css.chatImageCount} data-arch-image-count>
+                {t('chat.image.count')} {draftImages.length}
+              </span>
+              <div className={css.chatImageStrip}>
+                {draftImages.map(item => {
+                  const upload = imageHost?.uploadImages === true
+                    ? uploads[item.id] as { status?: string } | undefined
+                    : undefined
+                  const status = upload === undefined
+                    ? undefined
+                    : upload.status === 'ready'
+                      ? 'ready'
+                      : upload.status === 'error'
+                        ? 'error'
+                        : 'uploading'
+                  return (
+                    <span key={item.id} className={css.chatImageChip}>
+                      {item.previewUrl.length > 0 && (
+                        <img className={css.chatImageChipThumb} src={item.previewUrl} alt={item.name} />
+                      )}
+                      <span className={css.chatImageChipName}>{item.name}</span>
+                      {status !== undefined && (
+                        <span className={css.chatImageChipStatus} data-arch-upload-status={status}>
+                          {status === 'uploading'
+                            ? t('chat.image.uploading')
+                            : status === 'ready'
+                              ? t('chat.image.uploadReady')
+                              : t('chat.image.uploadFailed')}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className={css.chatImageRemove}
+                        aria-label={`${t('chat.image.remove')} ${item.name}`}
+                        disabled={sending}
+                        onClick={() => {
+                          if (imageHost?.capability !== null && imageHost?.capability !== undefined) {
+                            try {
+                              imageHost.capability.conversation.releaseDraftAttachment(item.id as never)
+                            } catch {
+                              // Draft may already be gone with its binding.
+                            }
+                          }
+                          const next = draftImagesRef.current.filter(entry => entry.id !== item.id)
+                          draftImagesRef.current = next
+                          setDraftImages(next)
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )
+                })}
+              </div>
             </div>
           )}
 
@@ -1659,8 +1736,8 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
             data-arch-chat-input
           />
 
-          <div className={css.chatComposerActions}>
-            <div className={css.chatVoiceControls}>
+          <div className={css.chatComposerActions} data-arch-composer-toolbar>
+            <div className={css.chatVoiceControls} data-arch-chat-toolbar-left>
               {canUploadImages && (
                 <>
                   <input
@@ -1685,72 +1762,108 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
                     disabled={sending}
                     data-arch-image-add-btn
                   >
-                    <FileTargetIcon size={12} />
-                    <span>{t('chat.image.add')}</span>
+                    <ImagePlusIcon size={13} />
                   </button>
                 </>
               )}
               <button
                 type="button"
-                className={`${css.chatVoiceBtn} ${voice.phase === 'recording' ? css.chatVoiceBtnRecording : ''}`}
+                className={`${css.chatVoiceBtn} ${voice.phase === 'recording' ? css.chatVoiceBtnRecording : ''} ${voiceUnavailable ? css.chatVoiceBtnUnavailable : ''}`}
                 onClick={() => {
-                  if (voice.phase === 'recording') voice.stop()
+                  if (voiceUnavailable) {
+                    setComposerNotice(voiceUnavailableHint)
+                    void voice.start()
+                  } else if (voice.phase === 'recording') voice.stop()
                   else if (voice.phase === 'idle') void voice.start()
                 }}
-                disabled={voice.phase === 'transcribing'}
-                title={voice.phase === 'recording' ? t('chat.voice.stopTooltip') : t('chat.voice.startTooltip')}
+                aria-disabled={voiceUnavailable || voice.phase === 'transcribing'}
+                title={voiceUnavailable
+                  ? voiceUnavailableHint
+                  : voice.phase === 'recording'
+                    ? t('chat.voice.stopRecordingTooltip')
+                    : voice.phase === 'transcribing'
+                      ? t('chat.voice.transcribing')
+                      : t('chat.voice.startTooltip')}
+                aria-label={voiceUnavailable
+                  ? voiceUnavailableHint
+                  : voice.phase === 'recording'
+                    ? t('chat.voice.stopRecording')
+                    : voice.phase === 'transcribing'
+                      ? t('chat.voice.transcribing')
+                      : t('chat.voice.start')}
                 data-arch-voice-btn
+                data-arch-voice-state={voiceUnavailable ? 'unavailable' : voice.phase}
+                data-arch-voice-action={voice.phase === 'recording'
+                  ? 'stop-recording'
+                  : voice.phase === 'transcribing'
+                    ? 'transcribing'
+                    : 'start-voice'}
               >
                 {voice.phase === 'recording' ? (
                   <>
-                    <StopSquareIcon size={11} />
-                    <span>{t('chat.voice.stop')}</span>
+                    <VoiceStopIcon size={12} />
+                    <span className={css.chatToolbarLabel}>{t('chat.voice.stopRecordingShort')}</span>
                   </>
                 ) : voice.phase === 'transcribing' ? (
                   <>
                     <span className={css.chatSpinner}>◌</span>
-                    <span>{t('chat.voice.transcribingShort')}</span>
+                    <span className={css.chatToolbarLabel}>{t('chat.voice.transcribingShort')}</span>
                   </>
                 ) : (
                   <>
                     <MicIcon size={13} />
-                    <span>{t('chat.voice.start')}</span>
+                    <span className={css.chatToolbarLabel}>
+                      {voiceUnavailable ? voiceUnavailableShort : t('chat.voice.start')}
+                    </span>
                   </>
+                )}
+                {voiceUnavailable && (
+                  <span
+                    className={css.chatVoiceUnavailableDot}
+                    data-arch-voice-unavailable
+                    aria-hidden="true"
+                  >
+                    !
+                  </span>
                 )}
               </button>
               <button
                 type="button"
                 className={`${css.chatVoiceGearBtn} ${voiceSettingsOpen ? css.chatVoiceGearBtnActive : ''}`}
                 onClick={() => { setVoiceSettingsOpen(v => !v) }}
-                title={`${t('chat.voice.settingsTitle')} (${engineBadgeText})`}
+                title={t('chat.voice.settingsTitle')}
+                aria-label={t('chat.voice.settingsTitle')}
                 data-arch-voice-settings-btn
               >
                 <SlidersIcon size={12} />
-                <span>{engineBadgeText}</span>
               </button>
             </div>
 
-            <div className={css.chatSubmitControls}>
-              {running && onStopSession !== undefined && (
-                <button
-                  type="button"
-                  className={css.chatStopBtn}
-                  onClick={() => { void onStopSession() }}
-                  title={t('chat.stopTooltip')}
-                  aria-label={t('chat.stop')}
-                  data-arch-chat-stop-btn
-                >
-                  <StopSquareIcon size={11} />
-                  <span>{t('chat.stop')}</span>
-                </button>
+            <div className={css.chatSubmitControls} data-arch-chat-toolbar-right>
+              {onStopSession !== undefined && (
+                <div className={css.chatStopSlot} data-arch-chat-stop-slot>
+                  {running && (
+                    <button
+                      type="button"
+                      className={css.chatStopBtn}
+                      onClick={() => { void onStopSession() }}
+                      title={t('chat.stopGenerationTooltip')}
+                      aria-label={t('chat.stopGeneration')}
+                      data-arch-chat-stop-btn
+                    >
+                      <StopSquareIcon size={11} />
+                      <span className={css.chatToolbarLabel}>{t('chat.stopGenerationShort')}</span>
+                    </button>
+                  )}
+                </div>
               )}
               <button
                 type="button"
                 className={css.chatSendBtn}
-                onClick={() => { void sendText(draft) }}
-                disabled={sending || (draft.trim().length === 0 && draftImages.length === 0)}
-                title={t('chat.send')}
-                aria-label={t('chat.send')}
+                onClick={() => { if (canSend) void sendText(draft) }}
+                disabled={!canSend}
+                title={sending ? t('chat.sendingTooltip') : t('chat.send')}
+                aria-label={sending ? t('chat.sending') : t('chat.send')}
                 data-arch-chat-send-btn
               >
                 {sending ? <span className={css.chatSpinner}>◌</span> : <SendArrowIcon size={14} />}
