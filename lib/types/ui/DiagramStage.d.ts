@@ -5,7 +5,7 @@
  * slots so its anchored popover stays inside `.stageShell`.
  * @module dsh-harness-arch-model-bundle/ui/DiagramStage
  */
-import { type MouseEvent, type ReactNode, type RefObject, type WheelEvent } from 'react';
+import { type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type WheelEvent } from 'react';
 import { type DiagramRendererState } from './DiagramRenderer.tsx';
 import { type AnnotationLayerProps } from './AnnotationLayer.tsx';
 import type { ArchProposalSummary, Diagram } from './types.ts';
@@ -58,7 +58,10 @@ export interface DiagramStageProps {
     readonly reviewComposer: ReactNode;
     readonly reviewPopover: ReactNode;
     readonly reviewPanel: ReactNode;
+    readonly selectionBar?: ReactNode;
     readonly handleSvgClick: (event: MouseEvent<HTMLDivElement>) => void;
+    readonly handleStageKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+    readonly wholeDiagramSelected?: boolean;
     readonly navigateTo: (path: string, options?: {
         pushHistory?: boolean;
         expandAncestors?: boolean;

@@ -65,6 +65,11 @@ import {
   type PendingInteractionView,
   type PendingQuestionAnswerItemView,
 } from './chat-host.ts'
+import {
+  groupSelectionItems,
+  selectionItemKey,
+  type DiagramSelectionItem,
+} from './selection-context.ts'
 
 export const CHAT_DOCK_WIDTH_STORAGE_KEY = 'archModel.chatDockWidth.v1'
 export const DEFAULT_CHAT_DOCK_WIDTH = 360
@@ -74,8 +79,20 @@ export const MAX_CHAT_DOCK_WIDTH = 640
 export interface DiagramChatFocus {
   readonly diagramPath: string | null
   readonly selectedTargets: readonly string[]
+  readonly selectionItems?: readonly DiagramSelectionItem[] | undefined
   readonly activeProposalId: string | null
   readonly diagramMermaid?: string | null | undefined
+}
+
+/** Prefer explicit selection items; accept the legacy single-diagram shape for callers/tests. */
+export function selectionItemsOfFocus(focus: DiagramChatFocus): readonly DiagramSelectionItem[] {
+  if (focus.selectionItems !== undefined) return focus.selectionItems
+  if (focus.diagramPath === null || focus.selectedTargets.length === 0) return []
+  return focus.selectedTargets.map(nodeId => ({
+    kind: 'node' as const,
+    diagramPath: focus.diagramPath!,
+    nodeId,
+  }))
 }
 
 const MERMAID_KEYWORDS = new Set([
@@ -107,17 +124,20 @@ export function buildDiagramVoicePrompt(focus: DiagramChatFocus): string {
     totalChars += token.length + 2
   }
 
-  for (const target of focus.selectedTargets) add(target)
-  if (focus.diagramPath !== null) {
-    const parts = focus.diagramPath.split('/')
+  const items = selectionItemsOfFocus(focus)
+  for (const item of items) {
+    if (item.kind === 'node') add(item.nodeId)
+    const parts = item.diagramPath.split('/')
     const file = parts[parts.length - 1]
     if (file) add(file)
     for (const seg of parts.slice(0, -1)) add(seg)
   }
-  if (focus.activeProposalId !== null) add(focus.activeProposalId)
+  if (items.length > 0 && focus.activeProposalId !== null) add(focus.activeProposalId)
 
   const src = focus.diagramMermaid
-  if (src) {
+  const sourceSelected = focus.diagramPath !== null
+    && items.some(item => item.diagramPath === focus.diagramPath)
+  if (src && sourceSelected) {
     for (const line of src.split('\n')) {
       const trimmed = line.trim()
       if (!trimmed || trimmed.startsWith('%%')) continue
@@ -152,6 +172,9 @@ export interface AgentChatDockProps {
   readonly onSendMessage: (prompt: string) => Promise<boolean>
   readonly onStopSession?: (() => Promise<boolean>) | undefined
   readonly onClose: () => void
+  readonly focusSignal?: number | undefined
+  readonly onRemoveSelection?: ((key: string) => void) | undefined
+  readonly onClearSelection?: (() => void) | undefined
   readonly t: (key: ArchModelLocaleKey) => string
   readonly imageHost?: AgentChatImageHost | undefined
   readonly pendingInteraction?: PendingInteractionView | undefined
@@ -209,14 +232,20 @@ export function composeDiagramChatPrompt(
 ): string {
   const trimmed = text.trim()
   if (!trimmed) return ''
-  if (!attachContext || focus.diagramPath === null) return trimmed
-  const parts: string[] = [`.arch/${focus.diagramPath}`]
-  if (focus.activeProposalId !== null) {
-    parts.push(`演进方案: ${focus.activeProposalId}`)
-  }
-  if (focus.selectedTargets.length > 0) {
-    parts.push(`选中节点: ${focus.selectedTargets.join(', ')}`)
-  }
+  const items = selectionItemsOfFocus(focus)
+  if (!attachContext || items.length === 0) return trimmed
+  const groups = groupSelectionItems(items)
+  const parts: string[] = []
+  groups.forEach((group, index) => {
+    parts.push(`.arch/${group.diagramPath}`)
+    if (index === 0 && focus.activeProposalId !== null) {
+      parts.push(`演进方案: ${focus.activeProposalId}`)
+    }
+    if (group.whole) parts.push('整图')
+    if (group.nodes.length > 0) {
+      parts.push(`选中节点: ${group.nodes.join(', ')}`)
+    }
+  })
   return `${CONTEXT_TAG_PREFIX} ${parts.join(' | ')}]\n${trimmed}`
 }
 
@@ -699,6 +728,9 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
     onSendMessage,
     onStopSession,
     onClose,
+    focusSignal,
+    onRemoveSelection,
+    onClearSelection,
     t,
     imageHost,
     pendingInteraction,
@@ -731,6 +763,12 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
   const resizingRef = useRef<{ startX: number; startWidth: number } | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const draftImagesRef = useRef(draftImages)
+
+  useEffect(() => {
+    if ((focusSignal ?? 0) > 0) {
+      textareaRef.current?.focus()
+    }
+  }, [focusSignal])
 
   const draftOwnerCapability = imageHost?.capability ?? null
   const draftOwnerKey = imageHost?.sessionId ?? ''
@@ -947,6 +985,8 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
   }, [attachContext, draftImages, focus, imageHost, onSendMessage, sending, t])
 
   const voicePrompt = useMemo(() => buildDiagramVoicePrompt(focus), [focus])
+  const selectionItems = useMemo(() => selectionItemsOfFocus(focus), [focus])
+  const selectionGroups = useMemo(() => groupSelectionItems(selectionItems), [selectionItems])
 
   const voice = useVoiceInput({
     wire,
@@ -1491,8 +1531,8 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
         )}
 
         <div className={css.chatComposerCard}>
-          {focus.diagramPath !== null && (
-            <div className={css.chatContextRow}>
+          {selectionGroups.length > 0 && (
+            <div className={css.chatContextRow} data-arch-selection-context>
               <button
                 type="button"
                 className={`${css.chatContextChip} ${attachContext ? css.chatContextChipOn : ''}`}
@@ -1501,13 +1541,50 @@ export function AgentChatDock(props: AgentChatDockProps): ReactNode {
                 data-arch-chat-context-toggle
               >
                 <FileTargetIcon size={11} />
-                <span className={css.chatContextPath}>.arch/{focus.diagramPath}</span>
-                {focus.selectedTargets.length > 0 && (
-                  <span className={css.chatContextTargets}>
-                    · {focus.selectedTargets.slice(0, 2).join(', ')}
-                    {focus.selectedTargets.length > 2 ? ` +${focus.selectedTargets.length - 2}` : ''}
-                  </span>
-                )}
+                <span>{attachContext ? t('chat.contextOn') : t('chat.contextOff')}</span>
+              </button>
+              {selectionGroups.map(group => (
+                <span
+                  key={group.diagramPath}
+                  className={css.chatContextGroup}
+                  data-arch-selection-group={group.diagramPath}
+                >
+                  <span className={css.chatContextPath}>.arch/{group.diagramPath}</span>
+                  {group.whole && (
+                    <button
+                      type="button"
+                      className={css.chatSelectionChip}
+                      data-arch-selection-remove
+                      data-arch-selection-key={selectionItemKey({ kind: 'diagram', diagramPath: group.diagramPath })}
+                      onClick={() => { onRemoveSelection?.(selectionItemKey({ kind: 'diagram', diagramPath: group.diagramPath })) }}
+                    >
+                      {t('chat.whole')} ×
+                    </button>
+                  )}
+                  {group.nodes.map(nodeId => {
+                    const key = selectionItemKey({ kind: 'node', diagramPath: group.diagramPath, nodeId })
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className={css.chatSelectionChip}
+                        data-arch-selection-remove
+                        data-arch-selection-key={key}
+                        onClick={() => { onRemoveSelection?.(key) }}
+                      >
+                        {nodeId} ×
+                      </button>
+                    )
+                  })}
+                </span>
+              ))}
+              <button
+                type="button"
+                className={css.chatSelectionClear}
+                data-arch-selection-clear
+                onClick={() => { onClearSelection?.() }}
+              >
+                {t('chat.clearSelection')}
               </button>
             </div>
           )}

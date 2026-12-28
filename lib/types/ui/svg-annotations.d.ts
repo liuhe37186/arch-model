@@ -40,6 +40,8 @@ export interface OverlayRenderOptions {
     readonly showResolved: boolean;
     readonly activeAnnotationId: string | null;
     readonly selectedTargets: readonly string[];
+    readonly selectionTargets?: readonly string[] | undefined;
+    readonly wholeDiagramSelected?: boolean | undefined;
     readonly annotateMode: boolean;
     readonly kindLabels: Readonly<Record<ArchAnnotationKind, string>>;
     readonly diff?: DiagramDiff | undefined;

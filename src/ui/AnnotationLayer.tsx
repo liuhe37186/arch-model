@@ -33,6 +33,8 @@ export interface AnnotationLayerProps {
   readonly showResolved: boolean
   readonly activeAnnotationId: string | null
   readonly selectedTargets: readonly string[]
+  readonly contextSelectionTargets?: readonly string[] | undefined
+  readonly wholeDiagramSelected?: boolean | undefined
   readonly annotateMode: boolean
   readonly pendingFocusTargets: readonly string[] | null
   readonly kindLabels: Record<ArchAnnotationKind, string>
@@ -57,6 +59,8 @@ export function AnnotationLayer(props: AnnotationLayerProps): ReactNode {
     showResolved,
     activeAnnotationId,
     selectedTargets,
+    contextSelectionTargets,
+    wholeDiagramSelected,
     annotateMode,
     pendingFocusTargets,
     kindLabels,
@@ -124,6 +128,8 @@ export function AnnotationLayer(props: AnnotationLayerProps): ReactNode {
         showResolved,
         activeAnnotationId,
         selectedTargets: annotateMode ? selectedTargets : (pendingFocusTargets ?? []),
+        selectionTargets: contextSelectionTargets ?? [],
+        wholeDiagramSelected: wholeDiagramSelected === true,
         annotateMode,
         kindLabels,
         diff,
@@ -152,6 +158,8 @@ export function AnnotationLayer(props: AnnotationLayerProps): ReactNode {
     activeAnnotationId,
     annotateMode,
     selectedTargets,
+    contextSelectionTargets,
+    wholeDiagramSelected,
     pendingFocusTargets,
     kindLabels,
     diff,

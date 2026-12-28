@@ -17,6 +17,7 @@ import { type ReactNode } from 'react';
 import type { BoardClient } from './BoardClient.ts';
 import type { ArchModelLocaleKey } from './locales.ts';
 import { type ChatConversationCapability, type ChatImageLoader, type ImageLimitsLike, type PendingApprovalDecisionView, type PendingInteractionView, type PendingQuestionAnswerItemView } from './chat-host.ts';
+import { type DiagramSelectionItem } from './selection-context.ts';
 export declare const CHAT_DOCK_WIDTH_STORAGE_KEY = "archModel.chatDockWidth.v1";
 export declare const DEFAULT_CHAT_DOCK_WIDTH = 360;
 export declare const MIN_CHAT_DOCK_WIDTH = 260;
@@ -24,9 +25,12 @@ export declare const MAX_CHAT_DOCK_WIDTH = 640;
 export interface DiagramChatFocus {
     readonly diagramPath: string | null;
     readonly selectedTargets: readonly string[];
+    readonly selectionItems?: readonly DiagramSelectionItem[] | undefined;
     readonly activeProposalId: string | null;
     readonly diagramMermaid?: string | null | undefined;
 }
+/** Prefer explicit selection items; accept the legacy single-diagram shape for callers/tests. */
+export declare function selectionItemsOfFocus(focus: DiagramChatFocus): readonly DiagramSelectionItem[];
 /**
  * Extract concise technical vocabulary (selected node IDs, diagram filename,
  * Mermaid node IDs & PascalCase/camelCase identifiers) as ASR hotwords so
@@ -48,6 +52,9 @@ export interface AgentChatDockProps {
     readonly onSendMessage: (prompt: string) => Promise<boolean>;
     readonly onStopSession?: (() => Promise<boolean>) | undefined;
     readonly onClose: () => void;
+    readonly focusSignal?: number | undefined;
+    readonly onRemoveSelection?: ((key: string) => void) | undefined;
+    readonly onClearSelection?: (() => void) | undefined;
     readonly t: (key: ArchModelLocaleKey) => string;
     readonly imageHost?: AgentChatImageHost | undefined;
     readonly pendingInteraction?: PendingInteractionView | undefined;

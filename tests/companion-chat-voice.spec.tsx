@@ -196,6 +196,37 @@ describe('AgentChatDock (companion main-agent conversation)', () => {
     expect(
       composeDiagramChatPrompt('普通提问', { diagramPath: 'context.mmd', selectedTargets: [], activeProposalId: null }, false),
     ).toBe('普通提问')
+
+    expect(
+      composeDiagramChatPrompt('普通提问', { diagramPath: 'context.mmd', selectedTargets: [], activeProposalId: null }, true),
+    ).toBe('普通提问')
+  })
+
+  it('groups explicit cross-diagram selection context and supports whole-diagram items', () => {
+    const prompt = composeDiagramChatPrompt(
+      '请对比这两处',
+      {
+        diagramPath: 'arch-model/context.mmd',
+        selectedTargets: [],
+        selectionItems: [
+          { kind: 'node', diagramPath: 'arch-model/context.mmd', nodeId: 'Board' },
+          { kind: 'diagram', diagramPath: 'arch-model/flow-view-browse.mmd' },
+          { kind: 'node', diagramPath: 'arch-model/flow-view-browse.mmd', nodeId: 'Act' },
+        ],
+        activeProposalId: null,
+      },
+      true,
+    )
+    expect(prompt).toBe(
+      '[架构视图上下文: .arch/arch-model/context.mmd | 选中节点: Board | .arch/arch-model/flow-view-browse.mmd | 整图 | 选中节点: Act]\n请对比这两处',
+    )
+    expect(buildDiagramVoicePrompt({
+      diagramPath: 'arch-model/context.mmd',
+      selectedTargets: [],
+      selectionItems: [],
+      activeProposalId: null,
+      diagramMermaid: 'flowchart TD\n  HiddenNode["hidden"]',
+    })).toBe('')
   })
 
   it('extracts deduplicated diagram node & technical hotwords for ASR prompt', () => {
@@ -304,5 +335,46 @@ describe('AgentChatDock (companion main-agent conversation)', () => {
     await waitFor(() => {
       expect(onStop).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it('renders grouped context chips with remove/clear callbacks and focuses composer on discuss signal', () => {
+    const rpcCall = vi.fn(async () => ({
+      ok: true as const,
+      value: { hostSpeechAvailable: false, hostSpeechProviders: [], customAsrConfigured: false, defaultCustomModel: 'whisper-1' },
+    }))
+    const wire = new BoardClient({ call: rpcCall } as never)
+    const onRemove = vi.fn()
+    const onClear = vi.fn()
+    render(
+      <AgentChatDock
+        sessionId="sess-selection"
+        running={false}
+        legacy={undefined}
+        focus={{
+          diagramPath: 'arch-model/context.mmd',
+          selectedTargets: [],
+          selectionItems: [
+            { kind: 'node', diagramPath: 'arch-model/context.mmd', nodeId: 'Board' },
+            { kind: 'diagram', diagramPath: 'arch-model/flow-view-browse.mmd' },
+          ],
+          activeProposalId: null,
+        }}
+        wire={wire}
+        onSendMessage={vi.fn(async () => true)}
+        onClose={vi.fn()}
+        focusSignal={1}
+        onRemoveSelection={onRemove}
+        onClearSelection={onClear}
+        t={t}
+      />,
+    )
+
+    const textarea = document.querySelector('[data-arch-chat-input]') as HTMLTextAreaElement
+    expect(document.activeElement).toBe(textarea)
+    expect(document.querySelector('[data-arch-selection-group="arch-model/flow-view-browse.mmd"]')).toBeTruthy()
+    fireEvent.click(document.querySelector('[data-arch-selection-key="node:arch-model/context.mmd:Board"]')!)
+    expect(onRemove).toHaveBeenCalledWith('node:arch-model/context.mmd:Board')
+    fireEvent.click(document.querySelector('[data-arch-selection-clear]')!)
+    expect(onClear).toHaveBeenCalledTimes(1)
   })
 })

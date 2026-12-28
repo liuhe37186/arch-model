@@ -341,6 +341,8 @@ export interface OverlayRenderOptions {
   readonly showResolved: boolean
   readonly activeAnnotationId: string | null
   readonly selectedTargets: readonly string[]
+  readonly selectionTargets?: readonly string[] | undefined
+  readonly wholeDiagramSelected?: boolean | undefined
   readonly annotateMode: boolean
   readonly kindLabels: Readonly<Record<ArchAnnotationKind, string>>
   readonly diff?: DiagramDiff | undefined
@@ -382,6 +384,8 @@ export function renderSvgAnnotationOverlays(
   if (
     visible.length === 0
     && options.selectedTargets.length === 0
+    && (options.selectionTargets?.length ?? 0) === 0
+    && options.wholeDiagramSelected !== true
     && clickableNodes.length === 0
     && diffNodes.length === 0
   ) {
@@ -407,8 +411,13 @@ export function renderSvgAnnotationOverlays(
       const badgeSize = 15
       const bx = box.x + box.width - badgeSize + 4
       const by = box.y + box.height - badgeSize + 4
-
-      linkGroup.appendChild(svgCreate('rect', {
+      const href = el.getAttribute('href') ?? el.getAttribute('xlink:href') ?? ''
+      const hit = svgCreate('g', {
+        'data-arch-link-hit': 'true',
+        'data-arch-link-href': href,
+        style: 'pointer-events: all; cursor: pointer;',
+      })
+      hit.appendChild(svgCreate('rect', {
         x: bx,
         y: by,
         width: badgeSize,
@@ -429,7 +438,8 @@ export function renderSvgAnnotationOverlays(
         'font-family': 'system-ui, -apple-system, sans-serif',
       })
       arrow.textContent = '↗'
-      linkGroup.appendChild(arrow)
+      hit.appendChild(arrow)
+      linkGroup.appendChild(hit)
     }
     overlay.appendChild(linkGroup)
   }
@@ -754,6 +764,54 @@ export function renderSvgAnnotationOverlays(
       }
     }
     overlay.appendChild(selGroup)
+  }
+
+  // 4. Explicit cross-diagram selection context (independent of annotation targets).
+  const contextBoxes: SvgBox[] = []
+  for (const token of options.selectionTargets ?? []) {
+    const el = resolveTargetElement(svgEl, targetIndex, token)
+    if (el === null) continue
+    const box = getTargetVisualBox(svgEl, el, messageLines)
+    if (box !== null) contextBoxes.push(box)
+  }
+  if (contextBoxes.length > 0) {
+    const contextGroup = svgCreate('g', { 'data-arch-context-selection': 'true' })
+    for (const box of contextBoxes) {
+      contextGroup.appendChild(svgCreate('rect', {
+        x: box.x - 6,
+        y: box.y - 6,
+        width: box.width + 12,
+        height: box.height + 12,
+        rx: 8,
+        ry: 8,
+        fill: 'rgba(16, 185, 129, 0.14)',
+        stroke: '#10b981',
+        'stroke-width': 2.5,
+      }))
+    }
+    overlay.appendChild(contextGroup)
+  }
+  if (options.wholeDiagramSelected === true) {
+    const vb = svgEl.viewBox?.baseVal
+    const box = vb && vb.width > 0 && vb.height > 0
+      ? { x: vb.x, y: vb.y, width: vb.width, height: vb.height }
+      : null
+    if (box !== null) {
+      const wholeGroup = svgCreate('g', { 'data-arch-context-whole': 'true' })
+      wholeGroup.appendChild(svgCreate('rect', {
+        x: box.x + 2,
+        y: box.y + 2,
+        width: Math.max(box.width - 4, 1),
+        height: Math.max(box.height - 4, 1),
+        rx: 10,
+        ry: 10,
+        fill: 'rgba(16, 185, 129, 0.04)',
+        stroke: '#10b981',
+        'stroke-width': 2,
+        'stroke-dasharray': '7 4',
+      }))
+      overlay.appendChild(wholeGroup)
+    }
   }
 
   svgEl.appendChild(overlay)

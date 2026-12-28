@@ -17,6 +17,8 @@ export interface AnnotationLayerProps {
     readonly showResolved: boolean;
     readonly activeAnnotationId: string | null;
     readonly selectedTargets: readonly string[];
+    readonly contextSelectionTargets?: readonly string[] | undefined;
+    readonly wholeDiagramSelected?: boolean | undefined;
     readonly annotateMode: boolean;
     readonly pendingFocusTargets: readonly string[] | null;
     readonly kindLabels: Record<ArchAnnotationKind, string>;

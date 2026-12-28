@@ -54,6 +54,13 @@ import { SessionBridge } from './SessionBridge.ts'
 import { TreeNavigator, useTreeNavigator } from './TreeNavigator.tsx'
 import { useDiagramRenderer } from './DiagramRenderer.tsx'
 import { DiagramStage, useDiagramStageState } from './DiagramStage.tsx'
+import {
+  DiagramSelection,
+  diagramSelectionKey,
+  isWholeDiagramSelected,
+  nodeSelectionKey,
+  selectionTargetsForDiagram,
+} from './selection-context.ts'
 import { ReviewSurface, useReviewSurfaceState } from './ReviewSurface.tsx'
 import { EvolutionLens, useEvolutionLensState } from './EvolutionLens.tsx'
 import { AgentChatDock, type AgentChatImageHost, type CompanionChatLegacySlice } from './AgentChatDock.tsx'
@@ -158,7 +165,13 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
     : undefined
 
   const [chatDockOpen, setChatDockOpen] = useState(false)
-  const [chatFocusedTargets, setChatFocusedTargets] = useState<string[]>([])
+  const [chatFocusSignal, setChatFocusSignal] = useState(0)
+  const [selection] = useState(() => new DiagramSelection())
+  const selectionItems = useSyncExternalStore(
+    selection.subscribe,
+    selection.getSnapshot,
+    selection.getSnapshot,
+  )
 
   const chatBinding = chatHost?.getBinding(sessionId)
   const chatCapability = chatHost?.probeConversation() ?? null
@@ -430,12 +443,17 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
     setDiagramError(null)
     setNavNotice(null)
     resetReviewSurface()
+    selection.clear()
     setActiveProposalId(null)
     setDecisionExpanded(false)
     setEvolveDrawerOpen(false)
     setAdoptConfirming(false)
     setDiscardConfirming(false)
-  }, [target, treeNav.reset, resetReviewSurface, setDecisionExpanded, setEvolveDrawerOpen, setAdoptConfirming, setDiscardConfirming])
+  }, [target, treeNav.reset, resetReviewSurface, selection, setDecisionExpanded, setEvolveDrawerOpen, setAdoptConfirming, setDiscardConfirming])
+
+  useEffect(() => () => {
+    selection.clear()
+  }, [selection])
 
   const fetchTree = useCallback(async (signal?: AbortSignal, overrideProposalId?: string | null): Promise<void> => {
     const pid = overrideProposalId !== undefined ? overrideProposalId : activeProposalIdRef.current
@@ -610,6 +628,85 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
     draftInputRef.current?.focus()
   }, [])
 
+  const openExplicitLink = useCallback((href: string): void => {
+    if (href.length === 0) return
+    const resolved = resolveDiagramLink(href, selectedPath, tree)
+    if (resolved.kind === 'diagram') {
+      navigateTo(resolved.path, { pushHistory: true, expandAncestors: true })
+    } else if (resolved.kind === 'external') {
+      if (typeof window !== 'undefined') {
+        window.open(resolved.url, '_blank', 'noopener,noreferrer')
+      }
+    } else {
+      showNavNotice(`${t('viewer.nav.missing')}${resolved.rawHref}`)
+    }
+  }, [selectedPath, tree, navigateTo, showNavNotice, t])
+
+  const firstSelectedLinkHref = useCallback((): string | null => {
+    if (selectedPath === null) return null
+    const svgEl = svgWrapRef.current?.querySelector('svg')
+    if (svgEl === null || svgEl === undefined) return null
+    const nodeIds = selectionTargetsForDiagram(selection.getSnapshot(), selectedPath)
+    for (const nodeId of nodeIds) {
+      for (const el of Array.from(svgEl.querySelectorAll('[data-arch-node-id]'))) {
+        if (el.getAttribute('data-arch-node-id') !== nodeId) continue
+        const anchor = el.closest('a') ?? el.querySelector('a') ?? el.parentElement?.closest('a') ?? null
+        if (anchor !== null) {
+          const href = anchor.getAttribute('href') ?? anchor.getAttribute('xlink:href') ?? ''
+          if (href.length > 0) return href
+        }
+      }
+    }
+    return null
+  }, [selectedPath, selection, svgWrapRef])
+
+  const handleToggleSelectionNode = useCallback((nodeId: string): void => {
+    if (selectedPath === null || nodeId.length === 0) return
+    const result = selection.toggleNode(selectedPath, nodeId)
+    if (result.limited) showNavNotice(t('selection.limit'))
+  }, [selectedPath, selection, showNavNotice, t])
+
+  const handleToggleWholeDiagram = useCallback((): void => {
+    if (selectedPath === null) return
+    const result = selection.toggleWholeDiagram(selectedPath)
+    if (result.limited) showNavNotice(t('selection.limit'))
+  }, [selectedPath, selection, showNavNotice, t])
+
+  const handleRemoveCurrentSelection = useCallback((): void => {
+    if (selectedPath === null) return
+    const snapshot = selection.getSnapshot()
+    const nodeIds = selectionTargetsForDiagram(snapshot, selectedPath)
+    if (nodeIds.length > 0) {
+      selection.remove(nodeSelectionKey(selectedPath, nodeIds[0]!))
+      return
+    }
+    if (isWholeDiagramSelected(snapshot, selectedPath)) {
+      selection.remove(diagramSelectionKey(selectedPath))
+    }
+  }, [selectedPath, selection])
+
+  const handleRemoveSelectionItem = useCallback((key: string): void => {
+    selection.remove(key)
+  }, [selection])
+
+  const handleClearSelection = useCallback((): void => {
+    selection.clear()
+  }, [selection])
+
+  const handleDiscussSelection = useCallback((): void => {
+    setChatDockOpen(true)
+    setChatFocusSignal(prev => prev + 1)
+  }, [])
+
+  const handleStageKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>): void => {
+    if (!event.altKey || event.key !== 'Enter') return
+    const href = firstSelectedLinkHref()
+    if (href === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    openExplicitLink(href)
+  }, [firstSelectedLinkHref, openExplicitLink])
+
   const handleSvgClick = useCallback((e: MouseEvent<HTMLDivElement>): void => {
     if (panStateRef.current.moved) {
       panStateRef.current.moved = false
@@ -636,7 +733,8 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
       }
     }
 
-    // 2. In Annotate Mode, clicking any diagram node selects/deselects it (multi-select supported!).
+    // 2. In Annotate Mode, annotation targets retain priority and stay separate
+    //    from the explicit discussion selection context.
     if (annotateMode) {
       const nodeEl = rawTarget.closest('[data-arch-node-id]')
       if (nodeEl !== null) {
@@ -651,40 +749,36 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
       return
     }
 
-    // 3. Normal Browse Mode: only native Mermaid `click` links navigate.
-    const anchor = rawTarget.closest('a')
-    if (anchor !== null) {
-      const href = anchor.getAttribute('href') ?? anchor.getAttribute('xlink:href') ?? ''
-      if (href.length === 0) return
+    // 3. Explicit jump hit area only: bottom-right ↗ badge.
+    const linkHit = rawTarget.closest('[data-arch-link-hit]')
+    if (linkHit !== null) {
       e.preventDefault()
       e.stopPropagation()
-      const resolved = resolveDiagramLink(href, selectedPath, tree)
-      if (resolved.kind === 'diagram') {
-        navigateTo(resolved.path, { pushHistory: true, expandAncestors: true })
-      } else if (resolved.kind === 'external') {
-        if (typeof window !== 'undefined') {
-          window.open(resolved.url, '_blank', 'noopener,noreferrer')
-        }
-      } else {
-        showNavNotice(`${t('viewer.nav.missing')}${resolved.rawHref}`)
-      }
+      openExplicitLink(linkHit.getAttribute('data-arch-link-href') ?? '')
       return
     }
 
-    // 4. When companion chat dock is open, clicking a non-link diagram node focuses it for discussion.
-    if (chatDockOpen) {
-      const nodeEl = rawTarget.closest('[data-arch-node-id]')
-      if (nodeEl !== null) {
-        const nodeId = nodeEl.getAttribute('data-arch-node-id')
-        if (nodeId !== null && nodeId.length > 0) {
-          e.preventDefault()
-          e.stopPropagation()
-          setChatFocusedTargets(prev => (
-            prev.includes(nodeId) ? prev.filter(item => item !== nodeId) : [...prev, nodeId]
-          ))
-          return
-        }
+    // 4. Browse-mode node single/double click toggles explicit selection; a
+    //    linked node is selected first and never navigates implicitly.
+    const nodeEl = rawTarget.closest('[data-arch-node-id]')
+    if (nodeEl !== null) {
+      const nodeId = nodeEl.getAttribute('data-arch-node-id')
+      if (nodeId !== null && nodeId.length > 0) {
+        e.preventDefault()
+        e.stopPropagation()
+        handleToggleSelectionNode(nodeId)
+        stageRef.current?.focus({ preventScroll: true })
+        return
       }
+    }
+
+    // 5. Mermaid anchors are not an implicit jump path; only explicit targets
+    //    (↗ badge, action bar, Alt/Option+Enter) may navigate.
+    const anchor = rawTarget.closest('a')
+    if (anchor !== null) {
+      e.preventDefault()
+      e.stopPropagation()
+      return
     }
 
     // Clicking empty canvas dismisses open thread popover.
@@ -694,15 +788,12 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
   }, [
     annotations,
     annotateMode,
-    chatDockOpen,
     popoverState,
     openPopoverForAnnotation,
     handleToggleTargetSelection,
-    selectedPath,
-    tree,
-    navigateTo,
-    showNavNotice,
-    t,
+    openExplicitLink,
+    handleToggleSelectionNode,
+    stageRef,
   ])
 
   const handleToggleAnnotateMode = useCallback((): void => {
@@ -989,10 +1080,6 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
     })
   }, [selectedPath, executeAnnotationAction, clearReviewSurfaceAfterSuccess])
 
-  useEffect(() => {
-    setChatFocusedTargets([])
-  }, [selectedPath, activeProposalId])
-
   const handleSendCompanionChat = useCallback(async (prompt: string): Promise<boolean> => {
     if (sendDirectToSession !== undefined) {
       return await sendDirectToSession(sessionId, prompt)
@@ -1008,7 +1095,60 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
     return await stopSession(sessionId)
   }, [sessionId, stopSession])
 
-  const effectiveChatTargets = selectedTargets.length > 0 ? selectedTargets : chatFocusedTargets
+  const currentSelectionNodeIds = useMemo(
+    () => selectionTargetsForDiagram(selectionItems, selectedPath),
+    [selectionItems, selectedPath],
+  )
+  const currentWholeSelected = useMemo(
+    () => isWholeDiagramSelected(selectionItems, selectedPath),
+    [selectionItems, selectedPath],
+  )
+  const selectionBar = currentSelectionNodeIds.length > 0 || currentWholeSelected ? (
+    <div className={css.selectionBar} data-arch-selection-bar>
+      <span className={css.selectionBarLabel}>
+        {currentSelectionNodeIds.length > 0
+          ? `${t('selection.nodes')}: ${currentSelectionNodeIds.slice(0, 3).join(', ')}${currentSelectionNodeIds.length > 3 ? ' +' + (currentSelectionNodeIds.length - 3) : ''}`
+          : t('selection.whole')}
+      </span>
+      <button
+        type="button"
+        className={css.selectionBarBtn}
+        data-arch-action-open-link
+        disabled={currentSelectionNodeIds.length === 0}
+        onClick={() => {
+          const href = firstSelectedLinkHref()
+          if (href !== null) openExplicitLink(href)
+          else showNavNotice(`${t('viewer.nav.missing')}↗`)
+        }}
+      >
+        {t('selection.openLink')}
+      </button>
+      <button
+        type="button"
+        className={css.selectionBarBtn}
+        data-arch-action-discuss
+        onClick={handleDiscussSelection}
+      >
+        {t('selection.discuss')}
+      </button>
+      <button
+        type="button"
+        className={css.selectionBarBtn}
+        data-arch-action-remove
+        onClick={handleRemoveCurrentSelection}
+      >
+        {t('selection.remove')}
+      </button>
+      <button
+        type="button"
+        className={css.selectionBarBtn}
+        data-arch-action-whole
+        onClick={handleToggleWholeDiagram}
+      >
+        {currentWholeSelected ? t('selection.removeWhole') : t('selection.addWhole')}
+      </button>
+    </div>
+  ) : null
 
   const handleCopySource = useCallback((): void => {
     if (diagram === null || typeof navigator === 'undefined' || !navigator.clipboard) return
@@ -1279,6 +1419,8 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
             showResolved,
             activeAnnotationId,
             selectedTargets,
+            contextSelectionTargets: currentSelectionNodeIds,
+            wholeDiagramSelected: currentWholeSelected,
             annotateMode,
             pendingFocusTargets,
             kindLabels,
@@ -1366,6 +1508,9 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
             />
           ) : null}
           handleSvgClick={handleSvgClick}
+          handleStageKeyDown={handleStageKeyDown}
+          selectionBar={selectionBar}
+          wholeDiagramSelected={currentWholeSelected}
           navigateTo={navigateTo}
         />
 
@@ -1376,7 +1521,8 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
             legacy={chatLegacy}
             focus={{
               diagramPath: selectedPath,
-              selectedTargets: effectiveChatTargets,
+              selectedTargets: [],
+              selectionItems,
               activeProposalId,
               diagramMermaid: diagram?.mermaid ?? null,
             }}
@@ -1384,6 +1530,9 @@ export function ArchWebView(props: ArchWebViewProps): ReactNode {
             onSendMessage={handleSendCompanionChat}
             onStopSession={stopSession !== undefined ? handleStopCompanionSession : undefined}
             onClose={() => { setChatDockOpen(false) }}
+            focusSignal={chatFocusSignal}
+            onRemoveSelection={handleRemoveSelectionItem}
+            onClearSelection={handleClearSelection}
             imageHost={chatImageHost}
             pendingInteraction={pendingInteraction}
             pendingSubmissions={pendingSubmissions}

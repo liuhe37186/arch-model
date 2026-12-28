@@ -10,6 +10,7 @@ import {
   useCallback,
   useRef,
   useState,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -170,7 +171,10 @@ export interface DiagramStageProps {
   readonly reviewComposer: ReactNode
   readonly reviewPopover: ReactNode
   readonly reviewPanel: ReactNode
+  readonly selectionBar?: ReactNode
   readonly handleSvgClick: (event: MouseEvent<HTMLDivElement>) => void
+  readonly handleStageKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void
+  readonly wholeDiagramSelected?: boolean
   readonly navigateTo: (path: string, options?: { pushHistory?: boolean; expandAncestors?: boolean }) => void
 }
 
@@ -193,7 +197,10 @@ export function DiagramStage(props: DiagramStageProps): ReactNode {
     reviewComposer,
     reviewPopover,
     reviewPanel,
+    selectionBar,
     handleSvgClick,
+    handleStageKeyDown,
+    wholeDiagramSelected,
     navigateTo,
   } = props
   const {
@@ -325,12 +332,18 @@ export function DiagramStage(props: DiagramStageProps): ReactNode {
           <div className={css.stageShell}>
             <div
               ref={stageRef}
-              className={`${css.stage} ${isPanning ? css.stagePanning : ''} ${annotateMode ? css.stageAnnotate : ''}`}
+              className={`${css.stage} ${isPanning ? css.stagePanning : ''} ${annotateMode ? css.stageAnnotate : ''} ${wholeDiagramSelected === true ? css.stageWholeSelected : ''}`}
+              tabIndex={0}
               onWheel={handleStageWheel}
               onMouseDown={handleMouseDown}
               onMouseMove={handleMouseMove}
               onMouseUp={stopPan}
               onMouseLeave={stopPan}
+              onKeyDown={handleStageKeyDown}
+              onDoubleClick={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+              }}
               data-arch-state="rendered"
             >
               <DiagramRenderer
@@ -342,6 +355,7 @@ export function DiagramStage(props: DiagramStageProps): ReactNode {
               />
             </div>
 
+            {selectionBar}
             {reviewPopover}
           </div>
 
