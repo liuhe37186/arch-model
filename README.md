@@ -1,364 +1,373 @@
-# 架构驱动开发（ADD）：AI 编程时代的降熵方法与工程实践
+# Architecture-Driven Development (ADD): Reducing Entropy in the Era of AI Coding
 
-随着 AI 编码工具进入日常研发，软件工程的瓶颈正在发生转移。代码生成速度大幅提升之后，团队普遍面临一个新的结构性问题：**人类既审不动 AI 写的海量代码，也管不住 AI 维护的庞大文档。**
+**English** | [简体中文](./README.zh-CN.md)
 
-本文从《人月神话》的复杂度理论与信息论的「降熵」视角出发，分析为什么「全量人工审码」与「文档驱动开发（SDD）」在长期演进的项目中都会失效，并提出一套替代方案——**架构驱动开发（ADD，Architecture-Driven Development）**；接着探讨 AI 研发中「人与 AI 对齐、AI 与 AI 对齐」的核心难题以及为什么**共同视图**是最佳对齐载体；最后结合我们的开源项目 **[`arch-model`](https://github.com/liupengfeiCk/arch-model)**——一款**面向人机协同的多 Agent 架构协作与演进看板**——展示这套方法在真实研发工作台中的完整落地形态与工程实践。
+As AI coding tools enter everyday software development, the bottleneck in software engineering is shifting. Once code generation speeds up by orders of magnitude, teams run straight into a structural impasse: **humans can review neither the volume of code AI writes nor the sprawl of documentation AI maintains.**
 
----
-
-## 一、AI 编程打破了原本的「生产—审计」平衡
-
-在人工编码时代，写代码本身是一个高成本的慢过程。一名工程师一天产出两三百行有效代码，同事花二三十分钟完成 Code Review——**代码的生产速率与人类的审查带宽处在同一个数量级**，工程质量因此可以依托人工逐行审码来兜底。
-
-AI 编码彻底击穿了这个平衡：代码生成速度提升了 1～2 个数量级，但人类工作记忆的容量和阅读带宽是生理常数，没有任何增长。
-
-把这个问题放回 Fred Brooks 在《人月神话》与《没有银弹》中的经典分类里，原因会更清晰。Brooks 将软件复杂度划分为两种：
-
-- **本质复杂度（Essential Complexity）**：业务领域概念、模块职责边界、状态迁移规则、并发与一致协议、跨边界数据契约。这是软件问题本身固有的困难。
-- **偶发复杂度（Accidental Complexity）**：编程语言语法、样板代码、胶水转发、重复校验、局部防御写法与碎片化封装。
-
-AI 并没有消除本质复杂度，却把制造**偶发复杂度**的边际成本降到了接近于零。概率生成模型为了在单次任务中“快速跑通、局部稳妥”，天然倾向于增加冗余判断、复制相似逻辑、顺手包装一层临时抽象。随着迭代推进，仓库会持续积累大量**无意义的信息熵**——代码能跑、单测能过，但系统整体的可读性与可维护性在迅速坍塌。
-
-![AI 时代的生产速率与人类审计带宽失衡](./images/fig-01-entropy-imbalance.png)
+Grounded in Fred Brooks's complexity taxonomy from *The Mythical Man-Month* and an information-theoretic view of **entropy reduction**, this guide explains why both full manual code review and Spec/Document-Driven Development (SDD) break down in long-lived repositories, and introduces an alternative: **Architecture-Driven Development (ADD)**. It then examines the twin alignment problems of AI engineering—aligning humans with AI, and aligning multiple AIs with one another—and why a **Shared View** is the most effective alignment medium. Finally, it walks through our open-source workbench **[`arch-model`](https://github.com/liupengfeiCk/arch-model)**—a **multi-agent architecture collaboration and evolution board built for human-AI co-engineering**—to show how ADD runs end to end on real codebases.
 
 ---
 
-## 二、为什么「全量人工审计 AI 代码」做不到
+## 1. How AI Coding Broke the "Production–Audit" Balance
 
-面对 AI 代码的熵增，最直觉的反应是加强 Code Review：要求人把 AI 改过的每一行代码都审清楚。
+In the era of manual coding, writing code was slow and expensive. One engineer produced two to three hundred effective lines of code a day, and a teammate spent twenty or thirty minutes on code review. **Code production rate and human review bandwidth operated at the same order of magnitude**, so line-by-line human review could reliably serve as the quality backstop.
 
-但这在信息论层面是不可行的。**人类大脑天生只擅长处理低熵、高压缩、有明确拓扑结构的信号，面对连续的高熵噪声会迅速过载。**
+AI coding shatters that equilibrium: code generation speeds up by 1 to 2 orders of magnitude, while human working memory and reading bandwidth remain fixed biological constants.
 
-当 AI 在一次提交中改动上千行代码时，其中绝大部分篇幅是偶发细节（命名、局部控制流、重复的错误处理、样板粘合），真正决定系统长期命运的本质结构变化（引入越层依赖、状态机遗漏异常终态、悄悄复制了一套同构流程）只占极小比例，被彻底稀释在高熵噪声中。
+Fred Brooks's classic distinction in *The Mythical Man-Month* and *No Silver Bullet* pinpoints the root cause:
 
-强行坚持「全量人工审码」必然落入二难困境：
+- **Essential Complexity**: domain concepts, module responsibility boundaries, state transition rules, concurrency and consistency protocols, and cross-boundary data contracts—the inherent difficulty of the problem itself.
+- **Accidental Complexity**: language syntax, boilerplate, glue forwarding, duplicated validation, local defensive checks, and fragmented wrappers.
 
-1. **审查流于形式**：人在高熵 diff 中很快产生注意力衰减，最终退化为“扫一眼核心文件、看单测绿了就点 Approve”，本质架构在无人察觉中逐渐腐化。
-2. **人工成为吞吐瓶颈**：如果真的逐行精审，人类的阅读与理解速度就会锁死整个研发链路，AI 的产能优势被完全抵消——Brooks 在《人月神话》中指出的“沟通与同步开销吞噬人月产出”，在 AI 时代演变成了**“审查开销吞噬 Token 产出”**。
+AI does not eliminate essential complexity, yet it drives the marginal cost of producing **accidental complexity** close to zero. Optimizing to "get it working quickly and stay locally safe" within a single turn, generative models naturally pile on redundant guards, copy-paste parallel flows, and wrap thin temporary abstractions. Over successive iterations, the repository accumulates **meaningless information entropy**—the code runs and unit tests pass, while global readability and maintainability steadily collapse.
 
-结论很直接：**在 AI 高速生成代码的背景下，继续把“逐行人工审计源码”当作守住系统质量的主要手段，在物理带宽上已经失效。**
-
----
-
-## 三、为什么「让 AI 管理文档（SDD）」是错误的降维
-
-既然代码看不完，行业里很快兴起了 **SDD（Spec / Document-Driven Development，文档/规格驱动开发）**：先让 AI 生成并维护 `spec.md`、`plan.md`、`tasks.md`，人来审核文档，再让 AI 依据文档写代码。
-
-SDD 意识到必须在代码之上引入一层抽象，但它选错了抽象载体。**自然语言本身同样是高熵媒介**——AI 写代码会制造熵增，AI 写散文文档会以更隐蔽、更缺乏约束的方式制造熵增。代码至少还受编译器、类型系统和单元测试的物理约束，而自然语言文档连最基本的静态校验都没有。
-
-在一个持续演进的真实仓库里，SDD 必然暴露出六类结构性失灵：
-
-1. **增量切片堆积，系统全貌缺失**  
-   SDD 天然按需求不断新增 `spec-001`、`spec-002`、`spec-003`……跑完十个迭代后，仓库里只剩一堆按时间切片堆叠的历史补丁，没有一份文档能回答“系统此刻到底长什么样”。旧 Spec 被 AI 检索进上下文后，还会直接污染后续推理。
-2. **自然语言的伪合理性，掩盖硬逻辑漏洞**  
-   LLM 极擅长写出文风流畅、排版工整的数千字长文。边界缺口、孤立状态、循环依赖与前后规则冲突藏在通顺的散文里，肉眼极难发现，人审完长文档往往只获得“看起来很有道理”的错觉。
-3. **缺乏结构性抽象压力，纵容平行复制**  
-   文档天然按功能平铺叙述，对相似步骤高度宽容。需求 A 写一段“校验 → 读取 → 修改 → 刷新”，需求 B 再写一段几乎一样的描述，单看各自都很完整，客观上鼓励 AI 在仓库里生成大量复制粘贴的平行代码。
-4. **意图与实现粒度失衡，最终退化为双份代码**  
-   Spec 写太粗，约束不住 AI 自由发挥；为了管住 AI 越写越细，函数名、字段类型、`if` 条件全被塞进 Markdown，最后变成用自然语言手写第二份代码。改一行源码要同步改两份东西，短期内必然失步。
-5. **单向瀑布与必然腐化**  
-   编码中一旦发现 Spec 有漏洞，最省力的做法是直接改代码绕过，极少有人回头同步文档。这正好印证了《人月神话》里的断言：与实现分离的文档必然腐化，最终沦为无人信任的历史僵尸文件。
-6. **对 AI 而言的上下文信噪比低下**  
-   长篇 Markdown 充斥背景铺垫、客套过渡与格式模板，白白占用上下文窗口，真正决定正确性的核心不变量反而被淹没。
-
-因此，让 AI 管理自然语言文档**并没有完成降熵**。它只是把“审计高熵代码”的难题，替换成了“维护和审计一座没有编译器的高熵散文山”。
+![Imbalance between AI code generation rate and human audit bandwidth](./images/fig-01-entropy-imbalance.png)
 
 ---
 
-## 四、架构驱动开发（ADD）：用低熵架构表达重构人机分工
+## 2. Why Full Manual Review of AI Code Cannot Scale
 
-### 4.1 理论基点：概念完整性与战略性降熵
+The instinctive response to AI-driven entropy is stricter code review: require humans to inspect every line AI modifies.
 
-Brooks 在《人月神话》中给出过软件工程最重要的一条判断：
+In information-theoretic terms, this fails by design. **The human brain excels at low-entropy, high-compression signals with clear topological structure, and quickly overloads under continuous high-entropy noise.**
 
-> **概念完整性（Conceptual Integrity）是系统设计中最重要的考量。**
+When an AI modifies a thousand lines in a single change, the vast majority of the diff consists of accidental details—naming, local control flow, repeated error handling, and boilerplate wiring. The essential structural shifts that determine the system's long-term health (layer-crossing dependencies, missing failure terminal states, silently duplicated workflows) make up a tiny fraction, completely diluted in high-entropy noise.
 
-为了保住概念完整性，Brooks 提出过「外科手术团队」组织模型——核心架构控制权必须高度紧凑、统一。将这一思想映射到 AI 编程时代，就引出了 **架构驱动开发（ADD）** 的核心转换：
+Insisting on full manual code review traps teams in a lose-lose dilemma:
 
-1. **承认局部熵增不可避免**：不再幻想靠人肉逐行消除 AI 代码里的每一处局部偶发噪声。
-2. **切换人类的审计对象**：人类脱离高熵源码和自然语言文档，**直接审计代码的低熵结构化表达——活体架构图（Architecture Model）**。
-3. **可控性边界**：**只要架构不跑偏，具体代码的写法就是可控的。** 一旦系统的域划分、依赖方向、核心领域概念、状态机完整性、关键并发协议与跨边界契约被架构严格锁定，模块内部某个函数如何组织循环、如何声明临时变量，就被关进了安全的局部护栏内——它可以由编译器与单测验证正确性，也可以随时推倒让 AI 重写，而不会引发全局失控。
+1. **Rubber-stamp reviews**: attention decays rapidly across dense diffs, degrading review into "skim the main file, see green tests, click Approve," while the real architecture erodes unnoticed.
+2. **Humans become the throughput ceiling**: genuine line-by-line review caps the entire delivery pipeline at human reading speed, erasing AI's productivity advantage. What Brooks described as "communication overhead consuming man-months" becomes **"review overhead consuming token throughput."**
 
-这就是工程意义上的**降熵**：把人脑有限的认知带宽，从无边界的高熵源码海洋，精准聚焦到信息密度极高的本质复杂度上。
-
-![三种开发审计范式对比：逐行审码 vs SDD vs ADD](./images/fig-02-paradigm-comparison.png)
-
-### 4.2 稳态建模与码图约束：四条设计原则
-
-并不是随便画几张框图就能完成降熵——把代码逐行翻译成流程图，同样是高熵垃圾。ADD 的稳态建模方法通过四条原则锁死架构表达的低熵属性：
-
-#### 原则一：单一活真源 + 原生 Git（消除时间维度上的文档熵）
-仓库中只保留一套代表当前系统（或本次目标演进态）的活图谱，不额外维护索引清单、手工版本号或历史归档目录。需求演进即原地更新图谱，版本历史与变更审阅完全复用 Git 原生能力。
-
-#### 原则二：正交双层分离 + 语言无关检验（剔除全部偶发复杂度）
-将**业务意图**与**实现约束**做物理隔离，避免宏观图被细节撑爆，也避免低价值代码污染图谱：
-
-- **架构层（业务意图层）**：只表达模块边界与依赖方向、统一领域概念以及主干业务流向，严禁混入重试、幂等键、细粒度校验分支等实现细节。
-- **实现层（机制约束层）**：按需建立、宁缺毋滥——普通 CRUD 与简单透传压根不建图；仅为真正存在复杂状态迁移、并发/原子协议、多条件守卫或跨边界数据契约的非平凡机制单独下沉绘制约束图，并按高内聚机制归组，避免大量机制图堆在一起难以检索。
-
-两层统一执行**语言无关检验**：图上严禁出现函数调用签名、结构体/JSON 字面量、`if` 变量表达式或私有辅助函数名。试金石只有一条——盖住全部源码，换用另一门语言的工程师仅靠图谱能否独立实现等价且正确的系统？凡用代码片段充数者，视为未提炼出本质语义，直接打回。
-
-#### 原则三：主动共性提取（Rule of Two）——持续向系统输入「负熵」
-在热力学和信息论中，封闭系统若不持续做功，熵增必然不可逆。代码库里最常见的熵增来源，正是“相似逻辑在多个入口反复复制粘贴”。
-
-在文本代码和文档中，分散在四五个文件里的同构重复极难察觉；但当协议被投影到二维架构图上，重复的骨架并排呈现时便无所遁形。ADD 规定：
-- 无论单图内部（如多条平行分支）还是跨图，只要剥离具体业务名词后的**交互结构（流程骨架）重复出现 ≥ 2 次**，禁止复制粘贴；
-- 独立复核必须执行流程骨架归并，发现同构即打回提炼为单一共性协议图，并同步定位源码中的平行重复实现；
-- **先重构目标架构图，再以目标图驱动源码收敛**——架构图由此从被动的“事后文档”，转变为持续给代码库抽熵的**主动重构引擎**。
-
-![正交双层架构与 Rule of Two 主动负熵抽熵示意图](./images/fig-03-two-layer-and-negentropy.png)
-
-#### 原则四：三层防线与两阶段门禁（回答「只审架构，代码如何不失控」）
-“不逐行审代码”绝不等于放任代码偏离架构。ADD 将质量责任拆分为三层，每层只做最适合自己的事：
-
-1. **架构层防线（人类 + 设计方）**：审查低熵架构变更、把守概念完整性与核心边界取舍；
-2. **码图一致性防线（独立复核 + 实现方）**：通过**两阶段门禁**强约束“先审目标图 → 按图改代码 → 核验码图一致”的完整闭环；
-3. **实现层防线（编译器 + 自动化测试）**：用确定性的静态检查与测试用例兜住架构护栏内部的局部正确性。
-
-这一两阶段门禁专门解决重构与演进中最容易断裂的交接环节：**阶段 1（设计准入）** 只改目标架构图、暂不动代码，由独立复核先审查目标设计本身是否合理、边界是否清晰，并明确框定出“目标已领先于代码、需要按图施工”的变更范围后才签字放行；**阶段 2（落码终审）** 实现方拿到放行范围后按图改码并跑通测试，再由独立复核对照真实源码做双向核验——既确认图上承诺的模块、边界与协议都已正确落地，也排查代码里多出图外未声明的隐蔽持久化或无意义转发壳——确认码图完全一致后才算完成交付。
-
-![ADD 三层防线与两阶段门禁交接闭环](./images/fig-04-two-stage-gate-loop.png)
-
-### 4.3 为什么仅有「增量维护」还不够：归零架构演进的理论依据
-
-有了稳态建模与码图约束，日常增量迭代就已经被关进了清晰的架构护栏里。但在长期演进的真实系统中，光靠增量建模与局部去重，仍然会遇到一类更深的结构性困境：**系统陷入了旧模型的「局部最优」**。
-
-双写状态同步、层层补偿回滚、多套兼容分支、漫天飞舞的孤儿清理任务——这些让团队痛苦不堪的复杂机制，根源往往在于**最初选定的旧架构模型本身**。如果在旧模型上继续修修补补，哪怕每个补丁都写得工整规范，整体复杂度还是会越垒越高。
-
-为此，ADD 引入了第二套互补的方法——**归零架构演进**。它建立在四条经典软件工程原则之上：
-
-1. **先算清四笔「复杂度账」，区分该留、该谈还是该归零**  
-   延续 Fred Brooks 对复杂度的拆解，我们在做架构体检时，把系统里看到的每一处复杂结构按因果归入四类：
-   - **不可约的核心本质**：业务固有的核心规则、并发安全与物理约束——这是系统的价值所在，不能删，应当收进边界清晰的深模块里隔离，不让它四处外泄；
-   - **高代价的边缘规则**：为了迁就极少数冷门场景或历史兼容包袱，却让主干架构背上沉重分支与状态税的规则——AI 无权替人偷偷砍需求，但有责任把它的真实架构代价算清楚，单独摆到台面上交由人类拍板（保留、砍掉，还是换种交互方式）；
-   - **旧模型诱发的架构偶发复杂度**：由分裂真相源、错切模块边界、重复协议或薄壳封装“自己制造出来”的复杂性——这类复杂性不该靠打补丁缓解，**换掉旧模型即可整块蒸发归零**；
-   - **局部代码噪声**：模块内部的样板与实现细节——交给编译器、单测和日常护栏消化。
-
-2. **跳出历史锚定，用「归零推演」照出结构盲区**  
-   人在面对现成架构图时，很容易被既有模块和历史包袱锚定，误把旧模型带来的麻烦当成“业务本来就这么复杂”。因此归零演进要求**先放下现状图谱**，只从不可约的业务目标、硬不变量和真实变化轴出发，独立推演一份“如果今天重新设计，系统应该长什么样”的理想模型，再回头和现状做对照，并顺着差异钻入源码核实真实调用链与持久化约束。这样一来，哪些是真本质、哪些是旧模型留下的历史伤疤，一眼就看得清清楚楚。
-
-3. **按「变化轴」切边界、用「信息隐藏」造深模块（David Parnas & John Ousterhout）**  
-   David Parnas 早在 1972 年就指出：**模块边界应当按“容易一起变化的设计决策”来封装（信息隐藏）**，避免按执行步骤或技术分层机械切块。John Ousterhout 在《软件设计哲学》中进一步给出了衡量重构好坏的标尺——**深模块 vs 浅模块**：
-   - 好的模块像冰山一样，对外只暴露窄而稳的极简契约，把大量内部零件（路径校验、格式解析、底层读写、状态协调）藏在边界后面；
-   - 坏的重构则是拆出一排只有几行转发逻辑的“浅模块”或“透传空壳”，图上概念变多了、调用链变长了，复杂度其实只是换个地方“搬了个家”，白白多交了一笔**新增抽象税**。  
-   判断一次演进是否真正降熵，最直观的检验只有一条：**改完之后，外部调用方必须理解的概念数量和跨模块连线是不是明显变少了？**
-
-4. **沙盘对照 + 渐进收敛，避开「推倒重写陷阱」**  
-   工程史上最危险的词之一就是“停下来推倒重写”。归零思考追求**视野归零**，同时坚决避免停产重写式的**工程休克**。因此归零演进把「思考」与「施工」彻底解耦：
-   - 推演期全程在独立沙盘中进行，不碰正式代码，也不覆盖正式架构图；
-   - 方向与高代价边缘规则由人类拍板锁定后，系统同时保留**现状图**与**目标图**两把尺子，按垂直切片分步改码、每落一步推进现状图向目标靠拢并跑绿测试，直到现状与目标差异归零再收口沙盘。
-
-由此，ADD 在方法论上形成了一守一攻的双环体系：**稳态建模与码图约束**负责日常演进的低熵护栏与两阶段终审，**归零架构演进**负责跳出局部最优的复杂度拆账与目标塑形。
+At AI code-generation speeds, line-by-line human inspection of raw source code is physically outmatched as the primary safeguard of system quality.
 
 ---
 
-## 五、为什么必须「对齐」：人要与 AI 对齐，AI 之间更要对齐，最佳载体是共同视图
+## 3. Why Letting AI Manage Docs (SDD) Is the Wrong Compression
 
-当 AI 接管了大部分编码工作后，研发团队很快会撞上一堵比“写得慢”更致命的墙——**对齐（Alignment）失效**。
+Once reading all the code becomes untenable, **SDD (Spec / Document-Driven Development)** emerges as an intuitive workaround: let AI generate and maintain `spec.md`, `plan.md`, and `tasks.md`; humans review the prose; AI writes code from the docs.
 
-在传统单兵用 AI 的阶段，大家以为只要把 Prompt 写长一点就能解决问题；可一旦进入真实、持续演进的复杂工程，你会发现整个研发链路里其实同时存在两类高频且脆弱的对齐关系：**人与 AI 的对齐**，以及 **AI 与 AI 之间的对齐**。
+SDD rightly recognizes the need for an abstraction layer above code, yet chooses the wrong carrier. **Natural language is itself a high-entropy medium.** AI generates entropy in code; in prose documents, it generates entropy more subtly and with even fewer guardrails. Source code at least faces compilers, type checkers, and unit tests; natural-language specs lack even basic static verification.
 
-### 5.1 为什么「人与 AI」必须先对齐：终结“写完千行才发现理解岔了”
+In any continuously evolving repository, SDD predictably runs into six structural failures:
 
-人类架构师脑中的意图往往是高度压缩且包含大量隐含前提的——哪些模块绝不能越层耦合、哪个边界是为了未来扩展留的口子、哪条冷门边缘需求不值得为它扭曲整套状态机。
+1. **Incremental slice pile-up with no live whole-system view**  
+   SDD appends `spec-001`, `spec-002`, `spec-003` per feature. Ten iterations later, the repo holds a stack of chronological patches, and no single document answers "what does the system actually look like right now?" Worse, retrieving stale specs into the context window actively pollutes future reasoning.
+2. **Plausible prose hiding hard logical bugs**  
+   LLMs excel at producing fluent, neatly formatted, multi-thousand-word documents. Missing boundary cases, orphaned states, circular dependencies, and conflicting rules blend seamlessly into smooth prose—leaving reviewers with the illusion that everything sounds reasonable.
+3. **Zero pressure to abstract, tacitly encouraging parallel copies**  
+   Prose narrates features linearly and tolerates repetition effortlessly. Feature A describes "validate → read → mutate → refresh"; Feature B describes nearly the same sequence. Each spec looks complete on its own, inviting AI to generate duplicated parallel implementations across the codebase.
+4. **Granularity drift into a second copy of the code**  
+   Coarse specs fail to constrain AI's implementation choices; tightening them drags function names, field types, and `if` branches into Markdown until the spec becomes a second codebase written in prose. Every code change now demands dual maintenance, guaranteeing rapid divergence.
+5. **One-way waterfall and inevitable rot**  
+   When coding exposes a flaw in the spec, the path of least resistance is patching the code directly and skipping the doc update. As Brooks warned decades ago, documentation separated from implementation inevitably rots into untrusted historical artifacts.
+6. **Low context signal-to-noise ratio for AI**  
+   Long Markdown files spend context tokens on background framing, polite transitions, and boilerplate templates, burying the core invariants that actually govern correctness.
 
-而大模型的本质是**概率补全**：只要自然语言描述里留有一丝模糊地带，AI 就会顺着统计上最“像那么回事”的方向自行脑补，一路把代码写完。
-
-如果只靠线性聊天框来回拉扯，人与 AI 的对齐必然低效甚至失控：
-- **反馈严重滞后**：自然语言表面上“都听懂了”，结果 AI 刷刷改完十几个文件、写出上千行代码后，人才惊觉它把核心真相源切反了，只能推倒返工；
-- **口头共识随上下文衰减**：聊到第 20 轮、或者触发一次上下文压缩后，第 3 轮口头敲定的边界约束就悄悄被稀释遗忘，AI 又顺手把已经否决的方案写了回来；
-- **需求代价不可见**：在纯文字对话里，人很难直观感知“多加一条小规则”究竟会把系统拓扑拉成多乱的蜘蛛网，往往稀里糊涂地批准了一笔长期架构债。
-
-因此，人与 AI 的对齐必须前移到**动第一行代码之前**，并且落在一份把所有隐含假设强制摊平、人类一眼能验真的显性载体上。
-
-### 5.2 为什么「AI 与 AI」更要对齐：根治多 Agent 协作里的「传话失真」
-
-现代 AI 编程早已不是“一个人守着一个对话框”的单兵模式。哪怕是个人开发者，日常也频繁运转在**多 Agent 协作**（架构师 Agent 负责设计、独立复核 Agent 负责找茬与验码、实现 Agent 负责落码改测试）以及**跨会话接力**（今天做一半、明天开新会话继续，或者上下文压缩后交给“下一个自己”）之中。
-
-这里有一个常被忽略的硬现实：**不同的 AI 角色和不同的会话之间，天然没有任何共享心智。**
-
-如果 AI 与 AI 之间靠粘贴长篇聊天记录、或者靠前一个 Agent 写一段自然语言摘要来交接，就会立刻陷入经典的**「传话失真」**：
-- **每一跳都在丢硬边界**：架构师费劲定好的状态终态、并发不变量和目录隔离，被转述成一段自然语言任务书后，语气软化、细节脱落，实现 Agent 拿到手很容易为了图省事顺手绕开；
-- **平行模块各自为战**：多个实现 Agent 并行推进不同需求时，因为看不见彼此正在塑造的全局结构，极易各自发明一套相似却不兼容的抽象，把同一套逻辑复制两三份；
-- **评审与施工对不上口径**：如果复核 Agent 和实现 Agent 不是对着同一份客观契约工作，复核只能退化成泛泛的“代码风格点评”，既抓不住真正的码图漂移，也给不出精准到具体模块和交互步骤的整改锚点。
-
-### 5.3 为什么「共同视图（Shared View）」是最佳对齐办法
-
-把视角拉出软件行业，其实人类社会早就为“多角色、高复杂度、零容错协作”找到过唯一经过时间检验的答案：
-
-- 在建筑工地上，业主、建筑师、结构工程师、监理和施工队，始终围着**同一套施工蓝图**讨论边界、在图纸上直接标修订；
-- 在航空塔台和现代手术室里，不同岗位的专家之所以能在高压下高效协同，靠的是所有人共享**同一块实时态势屏**。
-
-**高效的多方对齐，关键在于把所有参与者的注意力锚定在同一块空间化的「共同视图」上。**
-
-在 ADD 中，活体架构图谱正是软件研发的这块**人机同源共同视图**——它同时打通了「人 ↔ AI」和「AI ↔ AI」两条对齐链路：
-
-1. **对「人 ↔ AI」：把隐性假设逼出水面，指着图对齐意图**  
-   图谱强迫 AI 在写代码之前，把模块怎么切、依赖往哪指、状态怎么迁、跨边界契约长什么样全部投影到二维拓扑上。有没有越层依赖、漏没漏异常出口、某条边缘规则值不值得背这么重的状态税，人类扫一眼就能拍板，把返工消灭在改码之前。
-2. **对「AI ↔ AI」：单一低熵真源 + 空间锚定交接，零传话损耗**  
-   架构师、独立复核、实现者以及后续任意新开会话的 Agent，读写的都是同一份紧凑、无歧义的结构化架构图谱；评审意见、边界争议、人类拍板结论与待实现范围直接附着在对应的模块节点或交互步骤上，不再埋进几万字的聊天记录里。无论换了哪个 Agent、断了多少次会话、压缩了多少轮上下文，下一棒只要打开共同视图，立刻就能拿到精准的上下文接着干。
-3. **从「静态共识」变成「实时活锚点」**  
-   共同视图是一块人机实时互动的活工作面：人指着画布上的某两个模块开口讨论取舍，AI 改完图谱后画布实时刷新确认，随后多个 Agent 围绕同一块画布完成复核、施工与验收闭环。
+Handing prose documentation to AI achieves no real entropy reduction: it replaces auditing high-entropy source code with auditing an uncompiled mountain of high-entropy prose.
 
 ---
 
-## 六、开源实现 `arch-model`：在一块活画布上完成架构演进
+## 4. Architecture-Driven Development (ADD): Rebalancing Human-AI Labor with Low-Entropy Models
 
-为了把 ADD 方法论与「共同视图」落到日常研发工作流中，我们基于 DeepSeek Harness 开发并开源了 **[`arch-model`](https://github.com/liupengfeiCk/arch-model)**（GitHub：`https://github.com/liupengfeiCk/arch-model`）。
+### 4.1 Theoretical Foundation: Conceptual Integrity and Strategic Entropy Reduction
 
-`arch-model` 以仓库中的纯 `.arch/*.mmd`（Mermaid）文本为唯一真源。对人类，它渲染为可下钻、可批注、可对比的二维画布；对 Agent，它是高信噪比的结构化 DSL；对 Git，每次演进都对应清晰的行级变更。安装后会自动挂载 **`arch-modeling`**（稳态建图与两阶段门禁）与 **`arch-evolve`**（归零架构演进）两套 Skill。
+Brooks distilled software engineering's foremost design principle in *The Mythical Man-Month*:
 
-工作台采用三栏同屏布局：
+> **Conceptual integrity is the most important consideration in system design.**
 
-- **左栏（目录与变更导航）**：正交双层 `.arch` 目录树，聚合 Git 状态、演进方案变更与未解决批注计数；
-- **中栏（协作画布与演进透镜）**：多 Agent 图上批注与盖楼的主场，同时支持在「现状」与「候选目标方案」之间原地切换；
-- **右栏（伴随主 Agent 对话与语音）**：看图时直接选中节点、打字或语音讨论，Agent 更新图谱后画布通过实时事件流自动刷新。
+To preserve conceptual integrity, Brooks proposed the Surgical Team model, concentrating core architectural authority in a compact, unified locus. Translating that insight to the AI coding era yields the core shift of **Architecture-Driven Development (ADD)**:
 
-下面用一次真实演进串起整套工作流。先交代业务背景：在我们的 AI 研发工具 DeepSeek Harness 中，用户可以组建多 Agent 团队（如架构师、复核者、实现者等不同角色）。为了让这些 Agent 跨项目记住团队规范和各自的角色经验，系统有一块**跨项目记忆（`memory/`）**模块——每轮对话自动注入记忆、会话压缩后沉淀经验，同时提供设置页和角色详情页给用户手动增删改。
+1. **Accept localized entropy**: stop trying to hand-polish every line of accidental local noise in AI-generated code.
+2. **Move the human audit surface**: step out of raw high-entropy source code and prose specs, and **audit the codebase's low-entropy structural representation—the living Architecture Model**.
+3. **Contain the blast radius**: **as long as the architecture holds, local code remains controllable.** Once domain boundaries, dependency directions, core domain concepts, state-machine completeness, concurrency protocols, and cross-boundary contracts are locked down at the architectural level, how a module structures an internal loop or names a temporary variable stays safely inside local guardrails—verified by compilers and unit tests, and cheaply rewritable by AI at any time without risking global collapse.
 
-经过几轮迭代，团队记忆和角色记忆长成了两套几乎一模一样的平行代码栈：存储、服务协议、工具和前端状态机全部双份维护。以下 6.1 ~ 6.5 的截图，全部取自这次将其收敛为 **「单一作用域记忆内核（`memory-scope-kernel`）」** 的现场工作台。
+This is engineering **entropy reduction**: focusing finite human cognitive bandwidth exclusively on high-density essential complexity.
+
+![Comparison of three engineering audit paradigms: Line-by-Line Code Review vs. SDD vs. ADD](./images/fig-02-paradigm-comparison.png)
+
+### 4.2 Steady-State Modeling & Code-Model Alignment: Four Design Principles
+
+Drawing arbitrary box-and-arrow diagrams does not automatically reduce entropy—translating source code line-by-line into flowcharts produces high-entropy clutter too. ADD enforces low entropy through four steady-state modeling principles:
+
+#### Principle 1: Single Living Source of Truth + Native Git (Eliminating Temporal Doc Entropy)
+Keep exactly one live set of diagrams representing the current system (or active target state) in the repository—no manual indexes, version numbers, or archive folders. As requirements evolve, update the diagrams in place and rely entirely on Git for history and diff review.
+
+#### Principle 2: Orthogonal Two-Layer Separation + Language-Independence Test (Stripping Accidental Complexity)
+Physically separate **business intent** from **implementation constraints** so macro views stay crisp and trivial code never pollutes the model:
+
+- **Architecture Layer (Business Intent)**: captures module boundaries, dependency directions, unified domain concepts, and primary business flows. Retries, idempotency keys, and fine-grained validation branches do not belong here.
+- **Implementation Layer (Mechanism Constraints)**: created strictly on demand. Ordinary CRUD and thin pass-through logic get no diagram at all. Only non-trivial mechanisms—complex state transitions, atomic/concurrency protocols, multi-guard flows, or cross-boundary data contracts—sink into dedicated constraint diagrams grouped by cohesive mechanism.
+
+Both layers must pass the **Language-Independence Test**: diagrams forbid function signatures, struct/JSON literals, `if` variable expressions, and private helper names. The litmus test is simple: hide the source code completely—could an engineer working in a different programming language implement an equivalent, correct system from the diagrams alone? Any diagram leaning on code snippets has failed to extract essential semantics and gets sent back.
+
+#### Principle 3: Proactive Commonality Extraction (Rule of Two) — Pumping Negative Entropy into the System
+In any closed system, entropy grows unless work is continuously done to remove it. In codebases, the single most common source of entropy growth is copy-pasted isomorphic logic scattered across entry points.
+
+Duplicate structures spread across four or five source files are hard to spot in text. Projected onto 2D architecture diagrams, repeated skeletons jump out immediately. ADD enforces:
+- Whenever an **interaction structure (flow skeleton)**—stripped of domain-specific nouns—appears **2 or more times** within a diagram or across diagrams, copy-pasting is forbidden.
+- Independent review runs **flow-skeleton unification**, rejecting isomorphic duplication to extract a single shared protocol diagram and pinpoint parallel implementations in code.
+- **Refactor the target architecture diagram first, then converge the source code to match.** Architecture diagrams stop acting as passive post-hoc documentation and become an **active refactoring engine** draining entropy out of the repository.
+
+![Orthogonal two-layer architecture and Rule of Two proactive negentropy extraction](./images/fig-03-two-layer-and-negentropy.png)
+
+#### Principle 4: Three Lines of Defense & Two-Stage Gate (Keeping Code Faithful Without Line-by-Line Review)
+Skipping line-by-line human review does not mean letting code drift away from the architecture. ADD distributes verification across three layers, each doing what it does best:
+
+1. **Architecture Defense (Human + Architect)**: audits low-entropy architectural changes, guarding conceptual integrity and boundary trade-offs.
+2. **Code-Model Alignment Defense (Independent Verifier + Implementer)**: enforces a closed loop—*review target diagram → update code to match → audit code-model parity*—through a **two-stage gate**.
+3. **Implementation Defense (Compiler + Automated Tests)**: guarantees deterministic local correctness inside the architectural guardrails.
+
+The two-stage gate closes the handoff gap where refactors usually break down:
+- **Stage 1 (Design Gate)**: update target diagrams only, leaving source code untouched. An independent verifier reviews design soundness and boundary clarity, explicitly marking the scope where the target model leads the code before signing off.
+- **Stage 2 (Implementation Audit)**: the implementer modifies code within the approved scope and passes tests. The independent verifier then conducts a bidirectional check against the actual source—confirming that every module, boundary, and protocol promised in the model landed cleanly, and catching undeclared hidden persistence or pointless pass-through shells—before closing the delivery.
+
+![ADD three lines of defense and two-stage gate handoff loop](./images/fig-04-two-stage-gate-loop.png)
+
+### 4.3 Why Incremental Maintenance Isn't Enough: Zero-Based Architecture Evolution
+
+Steady-state modeling and code-model gates keep day-to-day iterations inside clean guardrails. Yet over long lifespans, incremental modeling and local deduplication still hit a deeper ceiling: **the system gets trapped in a local optimum of its legacy model.**
+
+Dual-write state sync, layered compensating rollbacks, parallel compatibility branches, and sprawling orphan-cleanup jobs usually stem from **the original architectural model itself**. Patching on top of a flawed model raises overall complexity even when every individual patch looks neat.
+
+To break out of local optima, ADD pairs steady-state modeling with **Zero-Based Architecture Evolution**, built on four classic engineering principles:
+
+1. **Audit Four Complexity Accounts: Keep, Decide, or Eliminate**  
+   Extending Brooks's taxonomy, an architecture audit classifies every source of complexity by cause:
+   - **Irreducible Core Essential (`E_core`)**: inherent business rules, concurrency safety, and physical constraints. Keep these—and isolate them inside deep modules with narrow boundaries so they never leak across the system.
+   - **High-Cost Edge Rules (`E_edge`)**: niche behaviors or legacy compatibility constraints that impose heavy branching and state taxes on the core topology. AI never silently drops requirements; instead, it prices each edge rule's architectural cost explicitly and puts it in front of a human to decide (**Keep**, **Cut**, or **Discuss**).
+   - **Model-Induced Architectural Accidental Complexity (`A_arch`)**: complexity manufactured by the legacy model itself—split sources of truth, misdrawn module boundaries, duplicated protocols, or thin pass-through shells. Do not patch around it; **replacing the model evaporates it cleanly to zero**.
+   - **Local Code Noise**: internal boilerplate and local details handled by compilers, unit tests, and steady-state guardrails.
+
+2. **Break Historical Anchoring with Clean-Sheet Deduction**  
+   Staring at existing diagrams anchors human and AI thinking to legacy modules, making self-inflicted complexity look "inherent to the domain." Zero-based evolution puts the current diagrams aside first, derives an ideal model strictly from irreducible goals, hard invariants, and real axes of change, and only then compares that ideal against the current model—drilling into source code along every diff to verify real call chains and persistence constraints. True essence and legacy scars separate immediately.
+
+3. **Slice by Axes of Change & Build Deep Modules (David Parnas & John Ousterhout)**  
+   David Parnas observed in 1972 that **module boundaries should encapsulate design decisions likely to change together (information hiding)**, rather than slicing mechanically by execution steps or technical layers. John Ousterhout's *A Philosophy of Software Design* sharpens the yardstick with **deep vs. shallow modules**:
+   - A deep module hides substantial internal machinery (path validation, parsing, storage I/O, state coordination) behind a narrow, stable contract.
+   - A shallow refactor explodes logic into thin forwarding wrappers—multiplying concepts and call hops while merely relocating complexity and adding a net **abstraction tax**.  
+   The clearest test of whether a refactor actually reduced entropy: **after the change, do external callers need to understand noticeably fewer concepts and cross-module edges?**
+
+4. **Sandbox Comparison + Incremental Convergence (Avoiding the Big-Bang Rewrite Trap)**  
+   Stopping delivery for a ground-up rewrite is one of software engineering's deadliest traps. Zero-based evolution seeks a **clean-sheet perspective** without a big-bang freeze by decoupling thinking from execution:
+   - Exploration runs entirely inside an isolated sandbox, leaving production code and formal diagrams untouched.
+   - Once humans approve the target direction and edge-rule verdicts, the workspace retains both **Current (`M`)** and **Target (`M*`)** as dual rulers, converging code and formal diagrams in vertical slices with green tests at every step until the delta hits zero.
+
+Together, ADD forms a dual-loop methodology: **Steady-State Modeling** maintains low-entropy daily guardrails and two-stage audits, while **Zero-Based Evolution** breaks out of local optima through explicit complexity accounting and target shaping.
 
 ---
 
-### 6.1 正交导航与现状 X 光
+## 5. Why Alignment Matters: Human-to-AI, AI-to-AI, and the Shared View
 
-点击会话右上角 **「架构图」** 进入工作台。图 6-1 停留在 `.arch/memory/context.mmd`（跨项目记忆域上下文图）：
+Once AI handles most of the coding, teams hit a wall deadlier than slow typing: **alignment failure**.
 
-![图 6-1：arch-model 工作台全景——正交双层目录树、蓝色下钻节点与现状 X 光多节点批注](./images/arch-01-xray-overview.png)
+Early solo AI coding made it seem like longer prompts were enough. In real, long-lived engineering projects, however, two high-frequency, fragile alignment loops run simultaneously: **Human ↔ AI** and **AI ↔ AI**.
 
-- **正交双层目录树与 7 类图种**：业务域根下保留 `CTX`（上下文边界）、`DOM`（领域模型）、`FLOW`（业务流），实现约束按需下沉到默认折叠的 `impl/` 子目录（`SEQ` 时序、`STA` 状态机、`CLS` 类契约、`DATA` 数据契约）。未解决批注数向上聚合到父目录（如 `memory/ 35`），方便直接定位问题最集中的子域。
-- **节点下钻与历史导航**：通过原生 Mermaid `click` 语法绑定子图跳转后，可下钻节点带蓝色描边与右下角 `↗` 角标，点击直达子图并展开对应 `impl/` 目录；左上角 **`← / →`** 提供浏览器式的前进后退。
-- **现状 X 光扫描**：启动演进时，`arch-evolve` 先扫描 `memory/` 下 29 张现状图，把查出的 37 条结构问题以注释标在原图上。图 6-1 中，右侧粉色虚线框 **`#1 偶发/搬家`** 圈出并行的团队/角色记忆子域与双存储入口，左侧琥珀色虚线框 **`#2 设计缺陷`** 圈出管理入口与角色卡各自维护状态的割裂边界。
+### 5.1 Human ↔ AI Alignment: Ending "Thousand-Line Surprises"
+
+An architect's intent is highly compressed and packed with implicit constraints—which modules must never couple across layers, which seam exists for future extension, and which niche edge case isn't worth distorting the entire state machine.
+
+LLMs operate by probabilistic completion: leave even a thin gap of ambiguity in natural language, and the model fills it with the most statistically plausible guess and writes all the code to match.
+
+Relying purely on linear chat threads makes Human ↔ AI alignment slow and leaky:
+- **Delayed feedback**: the conversation sounds completely aligned in prose, until AI edits a dozen files and writes a thousand lines—only for you to discover it inverted the core source of truth.
+- **Verbal consensus decays**: by turn 20, or after a single context compaction, boundary decisions agreed on in turn 3 fade away and the agent quietly reintroduces rejected patterns.
+- **Hidden cost of requirements**: in plain text, it is hard to see how one small extra rule twists the system topology into a web of edge cases, leading teams to rubber-stamp expensive architectural debt.
+
+Human ↔ AI alignment must move **ahead of the first line of code**, onto an explicit medium that surfaces every hidden assumption for instant visual verification.
+
+### 5.2 AI ↔ AI Alignment: Curing "Telephone-Game Drift" in Multi-Agent Teams
+
+Modern AI engineering rarely stays inside a single chat box. Even solo developers routinely run **multi-agent workflows** (an architect agent designing, an independent verifier auditing diagrams and code, an implementer writing code and tests) and **cross-session relays** (continuing tomorrow in a fresh session, or handing off across context compactions).
+
+A hard reality often gets overlooked: **separate AI roles and separate sessions share zero mental state.**
+
+Handing work between agents via pasted transcripts or natural-language summaries triggers classic **telephone-game drift**:
+- **Hard boundaries erode at every hop**: terminal states, concurrency invariants, and isolation rules painstakingly defined by the architect soften and drop out when paraphrased into prose tasks, making it easy for the implementer to cut corners.
+- **Parallel agents diverge**: multiple implementers working concurrently without visibility into the shared structure invent incompatible abstractions and duplicate the same logic across modules.
+- **Review and implementation talk past each other**: without a shared objective contract, code review degenerates into generic style nitpicks—missing real code-model drift and failing to anchor fixes to exact modules or interaction steps.
+
+### 5.3 Why a Shared View Is the Optimal Alignment Medium
+
+Look outside software engineering: every high-complexity, zero-tolerance, multi-role field arrived at the same battle-tested answer long ago.
+
+- On construction sites, owners, architects, structural engineers, inspectors, and crews all gather around **the same set of blueprints**, marking revisions directly on the drawings.
+- In air-traffic control towers and operating rooms, specialists coordinate under pressure because everyone reads **the same live situational display**.
+
+**High-bandwidth multi-party alignment anchors every participant's attention onto a single spatial Shared View.**
+
+In ADD, the living architecture model serves as that **human-AI shared view**, unifying both alignment loops at once:
+
+1. **For Human ↔ AI: surface hidden assumptions before coding**  
+   Diagrams force AI to project module boundaries, dependency directions, state transitions, and contracts onto 2D topology before touching code. Layer violations, missing error exits, and disproportionate edge-rule costs become visible at a glance—eliminating rework before a single line is written.
+2. **For AI ↔ AI: single low-entropy truth + spatial handoff with zero loss**  
+   Architects, independent verifiers, implementers, and every future session read and write the exact same compact, unambiguous structured model. Review threads, boundary disputes, human decisions, and implementation scopes attach directly to the relevant nodes or sequence steps instead of disappearing into 30,000-word chat logs. Switch agents, restart sessions, or compact context as often as needed—the next agent opens the shared view and picks up with exact precision.
+3. **A live interactive surface, not static consensus**  
+   Humans click two modules on the canvas and speak through trade-offs; AI updates the diagrams and the canvas hot-reloads in real time; multiple agents then execute review, implementation, and final sign-off around that exact same board.
 
 ---
 
-### 6.2 图上多 Agent 协作：批注即工单
+## 6. Open-Source Implementation: `arch-model`
 
-在多 Agent 研发里，架构师、复核者、实现者与人类之间的评审记录如果留在聊天流里，换会话就会散落。`arch-model` 把「设计—复核—施工—验收」直接放到画布上流转。
+To bring ADD and the Shared View into daily engineering workflows, we built and open-sourced **[`arch-model`](https://github.com/liupengfeiCk/arch-model)** on DeepSeek Harness (GitHub: `https://github.com/liupengfeiCk/arch-model`).
 
-![图 6-2：画布锚定盖楼浮窗——多 Agent 实名落笔、锚定源码与目标方案，支持多轮盖楼回复](./images/arch-02-canvas-review-popover.png)
+`arch-model` uses plain `.arch/*.mmd` (Mermaid) files inside your repository as its single source of truth. To humans, it renders as a drillable, annotatable, diffable 2D canvas; to agents, it is a high-signal structured DSL; to Git, every evolution is a clean line-level diff. Installing the plugin automatically mounts two skills: **`arch-modeling`** (steady-state modeling and the two-stage gate) and **`arch-evolve`** (zero-based architecture evolution).
 
-如图 6-2，点击画布上的 **`#1 偶发/搬家`** 角标，节点旁弹出锚定浮窗：显示批注类型、角色身份（`AI · architect`）、绑定的多节点（`@Team @Role @Store`）、对应源码位置与目标收敛方向，底部可直接回车盖楼回复、标记已解决或删除。
+The workbench runs in a three-pane layout:
 
-这套图上协作机制包含三点设计：
+- **Left Pane (Tree & Diff Navigator)**: orthogonal two-layer `.arch` tree aggregating Git status, evolution proposal diffs, and open annotation counts.
+- **Center Pane (Collaboration Canvas & Evolution Lens)**: live Mermaid board for multi-agent inline review threads and in-place switching between Current (`M`) and candidate Target (`M*`) proposals.
+- **Right Pane (Companion Main Agent Chat & Voice)**: select nodes right on the canvas, discuss by text or voice, and watch the canvas live-reload via SSE as the agent edits `.arch/`.
 
-1. **纯 Mermaid 尾注落盘**：批注与回复以标准 `%% @review` / `%% @reply` 注释存在 `.mmd` 文件末尾，后续介入的 Agent 读图即可拿到完整上下文；Git 变更对比时会自动过滤这些注释行。
-2. **7 种工程语义批注**：
+Let's walk through the full workflow using a real evolution case. **Context**: in DeepSeek Harness, users assemble multi-agent teams with distinct roles (architect, verifier, implementer, etc.). To let agents retain team conventions and role-specific experience across projects, the system includes a **cross-project memory domain (`memory/`)**—automatically injecting memory into each turn, distilling lessons after context compaction, and exposing Settings and Role Detail views for manual editing.
 
-| 批注类型 | 用途 |
+Over several iterations, team memory and role memory split into two nearly identical parallel stacks: duplicate stores, service protocols, tools, and frontend draft state machines. Screenshots 6.1–6.5 below come directly from the live workbench converging them into a **Single-Scope Memory Kernel (`memory-scope-kernel`)**.
+
+---
+
+### 6.1 Orthogonal Navigation & Current-State X-Ray
+
+Click **Arch** in the top-right corner of any session to open the workbench. Figure 6-1 shows `.arch/memory/context.mmd` (the cross-project memory domain context diagram):
+
+![Figure 6-1: arch-model workbench overview — orthogonal two-layer tree, drillable blue-outlined nodes, and current-state X-ray multi-node annotations](./images/arch-01-xray-overview.png)
+
+- **Orthogonal two-layer tree & 7 diagram types**: each domain root keeps `CTX` (context boundary), `DOM` (domain model), and `FLOW` (business flow); mechanism constraints sink on demand into a collapsed-by-default `impl/` folder (`SEQ` sequence, `STA` state machine, `CLS` class contract, `DATA` data contract). Open annotation counts roll up to parent directories (e.g., `memory/ 35`), pointing straight to structural hotspots.
+- **Node drill-down & browser-style history**: binding native Mermaid `click` links highlights drillable nodes with a blue border and a `↗` badge—clicking jumps straight into the child diagram and expands its `impl/` folder. Top-left **`← / →`** buttons provide full back/forward history.
+- **Current-state X-ray**: launching an evolution first scans all 29 existing diagrams under `memory/`, attaching 37 structural findings directly onto the source diagrams. In Figure 6-1, the pink dashed frame **`#1 Accidental`** highlights the parallel Team/Role sub-domains and dual storage entry points, while the amber dashed frame **`#2 Design Issue`** frames the split state boundary between the management UI and role card.
+
+---
+
+### 6.2 On-Canvas Multi-Agent Collaboration: Annotations as Work Orders
+
+In multi-agent engineering, review notes buried in chat scrolls get lost the moment a session resets. `arch-model` moves the entire **Design → Review → Implement → Verify** cycle onto the canvas itself.
+
+![Figure 6-2: Anchored canvas review popover — named multi-agent authorship, code and target references, and multi-turn threaded replies](./images/arch-02-canvas-review-popover.png)
+
+In Figure 6-2, clicking the **`#1 Accidental`** badge opens an anchored popover right beside the framed nodes—showing the annotation kind, author role (`AI · architect`), bound nodes (`@Team @Role @Store`), source locations, and target convergence plan. Reviewers can reply inline to build threads, mark threads resolved, or delete them.
+
+Three design choices power this workflow:
+
+1. **Plain Mermaid tail-comment persistence**: annotations and replies serialize as standard `%% @review` / `%% @reply` comments at the bottom of each `.mmd` file, so any agent reading the diagram immediately sees the full thread. Git diff views automatically filter these comment lines out.
+2. **7 semantic engineering annotation kinds**:
+
+| Kind | Purpose |
 | :--- | :--- |
-| **设计说明（`proposal`）** | 阐明方案意图、边界划分与关键取舍 |
-| **待落码（`impl`）** | 两阶段门禁的施工单：阶段 1 标出待改码范围，落码并通过阶段 2 终审后关闭 |
-| **待拍板（`question`）** | 标出需要人类拍板的需求边界或取舍 |
-| **设计缺陷（`design`）** | 指出逻辑矛盾、越层依赖或状态机缺口 |
-| **共性未抽象（`commonality`）** | 标出同构重复骨架，驱动共性抽离与源码收敛 |
-| **偶发/搬家（`accidental`）** | 标出透传空壳、无收益拆层或纯搬家式重构 |
-| **偏差/卡点（`drift`）** | 记录码图不符、隐藏持久化或落码受阻 |
+| **Design Note (`proposal`)** | Explains design intent, boundary choices, and key trade-offs |
+| **Pending Impl (`impl`)** | Two-stage gate work order: marks pending code scope in Stage 1, closed after Stage 2 verification passes |
+| **Decision (`question`)** | Flags boundary choices or trade-offs awaiting human sign-off |
+| **Design Issue (`design`)** | Calls out logical contradictions, layer violations, or missing state exits |
+| **Commonality (`commonality`)** | Marks isomorphic duplicated skeletons to drive abstraction and code convergence |
+| **Accidental (`accidental`)** | Flags pass-through shells, low-value layers, or pure complexity relocation |
+| **Drift / Blocker (`drift`)** | Records code-model mismatch, hidden persistence, or implementation blockers |
 
-3. **空间框选与会话联动**：除单/多节点虚线框选外，时序图还支持步号区间横向框选（如 `#1-#9`）；开启顶部「批注」可在画布直接标点留言，讨论面板支持一键「发回会话」，把多条批注与回复汇总发给主会话继续推进。
-
----
-
-### 6.3 演进透镜：原地对照「现状 vs 目标」
-
-点击顶部 **「演进」**，勾选作用域并选择演进杠杆（**仅收拢边界 / 允许质询边缘需求 / 允许范式跃迁**），插件会带上画布上未解决的人工批注，唤起 `arch-evolve` 在沙盘 `.arch/.evolve/<方案名>/` 中推演目标架构。
-
-方案落盘后，顶部 **演进透镜（Evolution Lens）** 亮起。点击 **`✦ 推荐方案 · 单一作用域记忆内核`**，同一张 `.arch/memory/context.mmd` 原地切为目标态：
-
-![图 6-3：演进透镜——左栏筛选「仅方案变更」标出新/演/已蒸发，画布高亮新增、演进与已删除节点](./images/arch-03-evolution-lens.png)
-
-对照图 6-1 与图 6-3：
-
-- **目录树直观呈现增删改**：切换左栏 **`仅方案变更 (39)`** 后，原本平行的 `scope-store/`、`settings-proto...`、`team-memory/`、`role-memory/` 等 **18 张重复旧图**标为 **`已蒸发`**；新收敛出的 `kernel/`、`management/` 标为 **`新`**，调整后的注入/投影图谱标为 **`演`**，其余未改动域透明回退展示现状。
-- **画布呈现节点级差异**：右侧两条平行子域收敛为绿色 `+` 虚线框标识的新模块（**「作用域记忆内核」**、**「可选作用域名录端口」**、**「复盘与记忆工具面」**、**「压缩经验沉淀适配」**）与橙色 `~` 演进节点（**「会话记忆投影」**、**「统一记忆管理面」**、**「用户级作用域记忆库」**）；被移除的四个旧节点集中在顶部的红色 **`已删除节点：-Retro -Team -Role -RoleCard`** 条中。
-- **日常 Git 变更复用同一套视图**：审 PR 或验收重构时，看板将工作区 `.arch/*.mmd` 与 Git `HEAD` 比对——目录树标出 `A / M` 并支持「仅变更」筛选，画布呈现 `+ / ~` 徽章（悬停查看改前 → 改后），并可在 **`图形 / 源码 / 对比`** 三视图间切换审查 Mermaid 行级 Diff。
+3. **Spatial framing & chat handoff**: beyond single- and multi-node dashed frames, sequence diagrams support horizontal step-range framing (e.g., `#1-#9`). Toggle **Annotate** in the header to drop notes directly on the canvas, or click **Send to chat** in the **Threads** panel to bundle annotations and replies back into the main session.
 
 ---
 
-### 6.4 复杂度账本与边缘需求裁决
+### 6.3 Evolution Lens: Comparing "Current vs. Target" in Place
 
-点击演进透镜下方的摘要条，可以展开完整的 **复杂度账本与边缘需求裁决台**：
+Click **Evolve** in the top bar, choose your scope and evolution lever (**Localize boundaries / Question edge rules / Allow model shift**), and the plugin automatically attaches open human annotations on the canvas and invokes `arch-evolve` to generate target candidates inside `.arch/.evolve/<proposal>/`.
 
-![图 6-4：复杂度账本与边缘需求裁决——三栏呈现架构收支，边缘规则支持定位节点并拍板保留/砍掉/聊聊](./images/arch-04-complexity-ledger.png)
+As soon as a proposal lands on disk, the **Evolution Lens** lights up along the top bar. Selecting **`✦ Recommended · Single-Scope Memory Kernel`** transforms the exact same `.arch/memory/context.mmd` into its target state in place:
 
-如图 6-4，`memory-scope-kernel` 把所有取舍拆成三栏账目和待裁决清单：
+![Figure 6-3: Evolution Lens — left tree filtered to Proposal diff showing NEW / EV / Removed badges, with added, evolved, and removed nodes highlighted on the canvas](./images/arch-03-evolution-lens.png)
 
-- **三栏复杂度账本**：
-  - **归零偶发（×4）**：消掉团队/角色两套平行存储与协议、消除自压缩写入的重复引擎、解耦异域会话事件格式解析、合并详情卡与设置页两套草稿状态机；
-  - **隔离本质（×5）**：把按作用域串行化、原子持久化与缓存回落、前缀冻结与固定锚点尾部增量、权限与只读嵌入策略收进少数深模块；
-  - **净增抽象税（×4）**：把新引入的概念（作用域记忆内核、宿主会话作用域端口、统一管理面、受限批次写入计划）明码列出，方便评估是否值得为此付出抽象成本。
-- **边缘需求逐条拍板**：下方 **`待裁决边缘需求`** 列出高代价历史特性及其架构成本——例如「压缩后自动调用模型提炼角色通用经验并异步写入」引入了模型路由、提示构造、动作解析、受限批次策略与非阻塞告警分支。点击 **`↗ 定位节点`** 可直达图上对应模块，再点 **`保留 / 砍掉 / 聊聊`** 落盘裁决并发回会话微调方案。
-- **批准锁定与收敛追踪**：确认方向后点击 **`✓ 批准演进`** 锁定目标蓝图进入分步落码；随着代码与正式图谱逐步推进，看板顶部持续比对正式图与目标图，显示 **`N 图待收敛`** 直至 **`已收敛`**，终审后归档清理沙盘即可，途中也可点击 **`放弃草案`** 退出。
+Comparing Figure 6-1 and Figure 6-3 side by side:
 
----
-
-### 6.5 三栏伴随式对话与语音输入
-
-全屏审图时切回主聊天页再描述“刚才看的是哪张图哪个节点”，非常打断思路。点击顶部 **「对话」**，画布右侧即刻展开可调宽的 **主 Agent 对话** 栏，构成完整三栏工作台：
-
-![图 6-5：三栏同屏工作台——左目录树、中演进画布、右主 Agent 伴随对话栏与语音输入](./images/arch-05-three-pane-chat-voice.png)
-
-- **主会话实时同步**：右侧直接投影当前主会话流（流式正文、可折叠思考过程、精简工具记录与停止按钮）。图 6-5 中，主 Agent 刚完成 `memory-scope-kernel` 推演与独立复核，正在右侧列出收敛方向和等待人工拍板的边缘需求。
-- **点图锚定上下文**：输入框上方自动挂载当前图谱标签（如图 6-5 右下角的 `.arch/memory/context.mmd`），在画布上点选节点即可把目标节点一并带入对话；AI 更新 `.arch/` 后，中间画布自动热刷新。
-- **开放接口的语音输入**：架构讨论开口讲往往比打字更顺畅。底部语音入口按三级优先级适配：**宿主内置语音服务** → **标准 OpenAI `/v1/audio/transcriptions` 兼容接口**（可接云端，也可接本机 GPU 自建的 Qwen3-ASR / Whisper / SenseVoice，录音不出本机）→ **浏览器原生 Web Speech API**。
-- **图谱热词增强**：发起转写时，插件会自动提取当前架构图中的节点 ID、文件名与英文驼峰技术词，通过 `prompt` 字段作为热词送给语音模型，提高中英混说专词（如 `MemoryKernel`、`context.mmd`、`SSE`）的识别准确率；勾选自动发送后即可边点节点边口述修改。
+- **Tree-level structural delta**: switching the left tree to **`Proposal diff (39)`** marks **18 redundant diagrams** across the parallel `scope-store/`, `settings-proto...`, `team-memory/`, and `role-memory/` trees as **`Removed`**; newly converged modules (`kernel/`, `management/`) show **`NEW`**; updated injection/projection diagrams show **`EV`**; untouched domains transparently fall back to Current (`M`).
+- **Node-level visual diff on the canvas**: the two parallel stacks collapse into green `+` dashed new modules (**Scope Memory Kernel**, **Optional Scope Catalog Port**, **Retrospective & Memory Tool Surface**, **Compaction Experience Adapter**) and orange `~` evolved modules (**Session Memory Projection**, **Unified Memory Management Surface**, **User-Level Scoped Memory Store**). All four eliminated legacy nodes appear in the red **`Removed nodes: -Retro -Team -Role -RoleCard`** banner at the top.
+- **Same diff surface for everyday Git reviews**: when reviewing PRs or verifying refactors, the board diffs workspace `.arch/*.mmd` files against Git `HEAD`—marking `A / M` files with a **Changed** filter, rendering `+ / ~` node badges (hover for before → after), and switching cleanly across **`Diagram / Source / Diff`** views.
 
 ---
 
-### 6.6 真实业务域自举实践
+### 6.4 Complexity Ledger & Edge-Rule Verdicts
 
-下面三组对照图取自 `arch-model` 自身与宿主仓库的真实重构，直接看每个业务域的改造前后结构变化。
+Clicking the summary bar beneath the Evolution Lens expands the full **Complexity Ledger & Edge Constraints** panel:
 
-#### 1. 跨项目记忆域（`memory/`）
+![Figure 6-4: Complexity Ledger and Edge Constraints — three-column architectural accounting plus interactive Keep / Cut / Discuss verdicts with node jump](./images/arch-04-complexity-ledger.png)
 
-即 6.1 ~ 6.5 全程跟踪的模块。团队规范和角色经验本质上都是「按作用域存经验、在对话里按需注入」，但历史迭代裂出了两套平行栈，还直接耦合了外部模块的会话事件格式。收敛后，团队和角色退化为同一内核下的作用域配置，跨域身份由宿主端口注入，压缩自动提炼等高代价分支单列为边缘需求交给人拍板。
+In Figure 6-4, `memory-scope-kernel` lays every trade-off on the table across three ledger columns and an interactive decision list:
 
-![图 6-6：跨项目记忆域重构前后对照](./images/arch-06-case-memory.png)
-
-#### 2. `arch-model` 插件自身架构
-
-`arch-model` 需要把仓库中的 `.arch/*.mmd` 渲染成交互看板、落盘图上批注、叠加演进沙盘并联动主会话。早期快速迭代时，读写、批注和界面逻辑全堆在单体大文件里，画布、浮窗、讨论面板等多个入口各自复制了一遍批注写回流程。自举重构后，重复流程收拢为唯一的审阅台账协议，单体服务拆成职责独立的正交深模块，独立复核也顺着图反查源码清掉了隐蔽持久化与路径逃逸隐患。
-
-![图 6-7：arch-model 自身架构重构前后对照](./images/arch-07-case-arch-model.png)
-
-#### 3. 多智能体团队编排域（`agent-team/`）
-
-在 DeepSeek Harness 中，用户可以给 AI 团队「招聘」或「解雇」常驻角色子 Agent。解雇时要等在途任务结束再异步回收子代理与孤儿资源，同时还要区分「能不能编辑角色配置」和「子代理运行时能调用哪些能力」。重构前，清理和状态重置散落在多个控制层入口里，权限也被一刀切绑在一起；重构后收拢为统一准入的清理协调模块，独立复核拦下了 AI 首轮引入的透传套壳与过重泛型包装，并把权限拆成两层正交契约同步贯通到关联记忆域。
-
-![图 6-8：多智能体团队编排域重构前后对照](./images/arch-08-case-agent-team.png)
-
-> 在这些横跨几十个文件的大重构里，人类架构师停留在同一块画布上审阅结构、账本与批注，随时用伴随对话和语音拍板，把注意力留在真正决定系统走向的架构边界上。
+- **Three-column Complexity Ledger**:
+  - **Eliminated `A_arch` (×4)**: removes the parallel Team/Role storage and protocol stacks, eliminates the duplicated self-compaction write engine, decouples foreign session event format parsing, and merges the Role Card and Settings draft state machines.
+  - **Localized `E_core` (×5)**: encapsulates per-scope serialization, atomic persistence with cache fallback, frozen prefix + anchored tail append, and permission/read-only embedding policies inside a handful of deep modules.
+  - **New Abstraction Tax (×4)**: explicitly prices every newly introduced concept (Scope Memory Kernel, Host Session Scope Port, Unified Management Surface, Bounded Batch Write Plan) so reviewers can judge whether the abstraction pays for itself.
+- **Item-by-item edge-rule verdicts**: **Edge Constraints (`E_edge`)** lists high-cost legacy behaviors alongside their concrete architectural cost—for instance, "auto-invoking a model after compaction to distill generic role experience and write asynchronously" drags in model routing, prompt building, action parsing, bounded-batch policy, and non-blocking warning branches. Click **`↗ Locate`** to jump straight to the affected module on the canvas, then click **`Keep` / `Cut` / `Discuss`** to persist the verdict and feed it back into the session to refine the proposal.
+- **Approval lock & convergence tracking**: once aligned, click **`✓ Approve Evolution`** to lock the target blueprint and begin incremental implementation. As code and formal diagrams advance, the top bar continuously diffs formal `.arch/` against `M*`, displaying **`N diagrams left`** until **`Converged`**, at which point you archive and clean the sandbox—or click **`Discard`** anytime to exit cleanly.
 
 ---
 
-## 七、安装与试用
+### 6.5 Three-Pane Companion Chat & Voice Input
 
-**`arch-model`** 已预编译并开源发布在 GitHub：[`https://github.com/liupengfeiCk/arch-model`](https://github.com/liupengfeiCk/arch-model)，直接通过 DeepSeek Harness 在线安装即可体验：
+Switching back to a separate chat page just to explain "which diagram and which node I was looking at" breaks flow. Click **Chat** in the header to open a resizable **Main Agent Chat** dock beside the canvas, completing the three-pane workbench:
 
-### 方式一：CLI 安装（Web / TUI Profile）
+![Figure 6-5: Three-pane workbench — left directory tree, center evolution canvas, right companion Main Agent Chat dock with voice input](./images/arch-05-three-pane-chat-voice.png)
+
+- **Live main-session sync**: mirrors the active session stream directly (streaming text, collapsible reasoning, compact tool summaries, and a stop control). In Figure 6-5, the main agent has just finished the `memory-scope-kernel` proposal and independent review, summarizing the convergence plan and edge rules awaiting human sign-off.
+- **Canvas-anchored selection context**: selected nodes and diagrams attach cleanly to the composer above the input box (e.g., `.arch/memory/context.mmd` in Figure 6-5). Whenever the agent updates `.arch/`, the center canvas hot-reloads automatically.
+- **Open-interface voice input**: talking through architectural trade-offs is often faster than typing. The voice input adapts across a three-tier cascade: **DSH Native Speech** → **any OpenAI `/v1/audio/transcriptions`-compatible endpoint** (cloud or self-hosted local GPU running Qwen3-ASR / Whisper / SenseVoice, keeping audio on-device) → **Browser Web Speech API**.
+- **Diagram-aware hotword boosting**: on every transcription request, the plugin extracts node IDs, filenames, and camelCase technical terms from the active diagram into the `prompt` field as hotwords, sharpening recognition of mixed-language technical terms (like `MemoryKernel`, `context.mmd`, `SSE`). Enable auto-send to click nodes and speak edits hands-free.
+
+---
+
+### 6.6 Real-World Self-Hosting Case Studies
+
+The three before/after comparisons below come from actual refactors of `arch-model` itself and its host repository—showing directly how each domain's structure transformed.
+
+#### 1. Cross-Project Memory Domain (`memory/`)
+
+The module followed throughout Sections 6.1–6.5. Team conventions and role lessons share the exact same essence ("store scoped experience, inject on demand into conversations"), yet historical iterations split them into two parallel stacks while coupling directly to external session event formats. After convergence, Team and Role reduce to scope configurations inside a single kernel, cross-domain identity arrives through a host port, and high-cost branches like post-compaction LLM distillation surface as explicit edge rules for human sign-off.
+
+![Figure 6-6: Cross-project memory domain before vs. after refactor](./images/arch-06-case-memory.png)
+
+#### 2. `arch-model` Plugin Self-Architecture
+
+`arch-model` renders `.arch/*.mmd` files into an interactive board, persists inline annotations, overlays evolution sandboxes, and bridges the main chat session. During rapid early iteration, file I/O, annotation parsing, and UI state piled into monolithic files, while the canvas, popover, and threads panel each duplicated annotation write-back logic. Through self-hosted evolution, duplicated write paths collapsed into a single Review Ledger protocol, monolithic services split into orthogonal deep modules, and independent code-model verification caught and removed hidden persistence and symlink-escape bugs directly from the source.
+
+![Figure 6-7: arch-model self-architecture before vs. after refactor](./images/arch-07-case-arch-model.png)
+
+#### 3. Multi-Agent Team Orchestration Domain (`agent-team/`)
+
+In DeepSeek Harness, users can hire and fire persistent role sub-agents inside an AI team. Firing a role must wait for in-flight turns to finish before asynchronously reclaiming sub-agent and orphan resources, while separating "who can edit role configuration" from "what capabilities a sub-agent can call at runtime." Before refactoring, cleanup and state resets were scattered across multiple controller entry points with permissions bundled into a single coarse gate. After refactoring, cleanup unified behind a single admission coordinator, independent review intercepted shallow pass-through wrappers and over-generalized generics introduced in the AI's first pass, and permissions split into two orthogonal contracts wired cleanly through to the linked memory domain.
+
+![Figure 6-8: Multi-agent team orchestration domain before vs. after refactor](./images/arch-08-case-agent-team.png)
+
+> Across all three multi-dozen-file refactors, the human architect stayed on a single canvas reviewing topology, complexity ledgers, and review threads—deciding boundaries via companion chat and voice while keeping attention locked onto what actually determines system trajectory.
+
+---
+
+## 7. Installation & Quick Start
+
+**`arch-model`** is prebuilt and open-sourced on GitHub: [`https://github.com/liupengfeiCk/arch-model`](https://github.com/liupengfeiCk/arch-model). Install it directly in DeepSeek Harness:
+
+### Option 1: CLI Install (Web / TUI Profile)
 
 ```bash
-# 安装最新版本（默认 web profile，其他 profile 替换 --profile 参数即可）
+# Install the latest release (defaults to the web profile; swap --profile for others)
 dsh plugin --profile web add github:liupengfeiCk/arch-model
 ```
 
-### 方式二：Web / Desktop 插件管理界面安装
+### Option 2: Web / Desktop Plugin Manager
 
-1. 打开 DeepSeek Harness Web 或 Desktop 的 **插件管理（Plugins）** 界面；
-2. 点击安装插件，直接输入：
+1. Open **Plugins** in DeepSeek Harness Web or Desktop.
+2. Click install and enter:
    ```text
    github:liupengfeiCk/arch-model
    ```
-3. 安装完成后重启 DSH 服务或 Desktop 应用，在任意会话右上角点击 **「架构图」** 即可打开右侧多 Agent 架构协作看板。
+3. Restart the DSH server or Desktop app, then click **Arch** in the top-right corner of any session to open the multi-agent architecture board.
 
-> **升级与卸载**：升级重新执行上述 `add` 命令并重启；卸载执行 `dsh plugin --profile web remove dsh-harness-arch-model-bundle`（不会删除业务仓库中的 `.arch/*.mmd`）。
+> **Upgrade & Uninstall**: re-run the `add` command and restart to upgrade; run `dsh plugin --profile web remove dsh-harness-arch-model-bundle` to uninstall (your repository's `.arch/*.mmd` diagrams remain untouched).
 
-### 起手指令
+### Starter Prompts
 
-安装完成后，可以用以下几句指令直接体验 ADD 完整工作流：
+Once installed, try these prompts to experience the full ADD workflow right away:
 
-- **存量建图与共性债扫描**：`请按 arch-modeling 规范分析本项目核心模块，在 .arch/ 下建立正交双层架构图谱，并列出发现的代码共性收敛机会。`
-- **多 Agent 独立复核**：`请独立复核当前 .arch/ 图谱，执行语言无关检验、流程骨架归并与源码实现核验，将问题以 %% @review 标在对应 .mmd 末尾。`
-- **归零架构演进**：`请按 arch-evolve 规范对当前系统做一次归零架构演进，在 .arch/.evolve/ 下产出目标方案并与我对齐边界与边缘需求取舍。`（也可直接点击看板顶部「演进」按钮一键发起）
-- **两阶段演进与重构**：`请按 arch-modeling 两阶段流程推进：先更新 .arch/ 目标图并对待改码节点挂 kind=impl（不动代码）；通过阶段 1 复核后再按图改码并跑通测试；最后完成阶段 2 码图一致终审并清零批注。`
-- **边看图边语音/对话推演**：全屏打开任意架构图，点击顶部「对话」展开右侧伴随对话栏，在画布上点选关心的模块节点，直接打字或点击语音按钮与主 Agent 讨论修改，实时观察画布热更新。
+- **Model an existing repo & scan commonality debt**:  
+  `Analyze the core modules of this project following the arch-modeling skill, build an orthogonal two-layer architecture model under .arch/, and list any code commonality consolidation opportunities you find.`
+- **Multi-agent independent review**:  
+  `Independently review the current .arch/ diagrams: run the language-independence test, flow-skeleton unification, and source-code parity audit, and append findings as %% @review annotations at the bottom of the relevant .mmd files.`
+- **Zero-based architecture evolution**:  
+  `Run a zero-based architecture evolution on this system following the arch-evolve skill, write target proposals under .arch/.evolve/, and align with me on boundaries and edge-rule trade-offs.` *(Or click **Evolve** directly on the board.)*
+- **Two-stage gated refactor**:  
+  `Proceed using the arch-modeling two-stage workflow: first update target diagrams under .arch/ and tag affected nodes with kind=impl without touching source code; once Stage 1 review passes, implement the changes and pass tests; finally complete the Stage 2 code-model parity audit and resolve all annotations.`
+- **Interactive canvas + voice iteration**:  
+  Open any diagram full-screen, click **Chat** to expand the companion dock, click nodes on the canvas, and type or use **Voice** to iterate with the main agent while watching the diagram live-reload.
