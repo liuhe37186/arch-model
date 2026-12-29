@@ -7,7 +7,6 @@
  * @module dsh-harness-arch-model-bundle/ui/ArchWebView
  */
 
-import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   useCallback,
@@ -120,6 +119,23 @@ export type ArchWebViewProps =
 
 const EMPTY_PENDING_MAP: ReadonlyMap<string, { readonly key: string; readonly kind: string }> = new Map()
 const EMPTY_PENDING_SUBSCRIBE = (_listener: () => void): (() => void) => () => {}
+
+/**
+ * Local re-implementation of the `selectSessionDirectory` selector that
+ * `@deepseek-ai/dsh-api-session-controller/client/directories` exported in
+ * 0.3 and no longer publishes in 0.4; the list-state shape it reads
+ * (`projectionsBySession` / `byId`) is unchanged between the two lines.
+ * @param state - the sessions list snapshot.
+ * @param sessionId - the Session whose directory is selected.
+ * @returns the projected `workingDirectory`, else the header `cwd`, else undefined.
+ */
+function selectSessionDirectory(
+  state: { projectionsBySession: Record<string, { values?: Record<string, unknown> }>, byId: Record<string, { cwd?: string }> },
+  sessionId: string,
+): string | undefined {
+  const projected = state.projectionsBySession[sessionId]?.values?.['workingDirectory']
+  return typeof projected === 'string' ? projected : state.byId[sessionId]?.cwd
+}
 
 export function ArchWebView(props: ArchWebViewProps): ReactNode {
   const {
