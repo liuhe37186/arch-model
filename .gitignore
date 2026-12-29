@@ -4,3 +4,6 @@ node_modules/
 *.tgz
 *.zip
 lib/**/*.map
+lib/.build/
+lib/tsconfig*.tsbuildinfo
+pnpm-lock.yaml
